@@ -33,9 +33,10 @@ assert.equal((await api('Alice','saveExpenseImages',{groupId:'A',expenseId:'meal
 assert.equal((await api('Alice','saveExpenseImages',{groupId:'A',expenseId:'meal',images:Array(4).fill(jpeg),revision:pics.revision})).status,400);
 assert.equal((await api('Alice','saveExpenseImages',{groupId:'A',expenseId:'meal',images:['data:image/svg+xml,<svg/>'],revision:pics.revision})).status,400);
 assert.equal((await api('Bob','savePayment',{groupId:'A',memberId:'Alice',link:'https://example.com',qr:'',revision:''})).status,403);
-assert.equal((await api('Bob','savePayment',{groupId:'A',memberId:role.id,link:'javascript:alert(1)',qr:'',revision:''})).status,400);
-assert.equal((await api('Bob','savePayment',{groupId:'A',memberId:role.id,link:'https://example.com/pay',qr:jpeg,revision:''})).status,200);
-let payment=await api('Alice','getPayment',{groupId:'A',memberId:role.id});assert.equal(payment.link,'https://example.com/pay');assert.equal(payment.qr,jpeg);
+assert.equal((await api('Bob','savePayment',{groupId:'A',memberId:role.id,accounts:[{name:'Test',bankCode:'008',account:'invalid'}],revision:''})).status,400);
+const accounts=[{name:'Test',bankCode:'008',account:'0123456789'}];
+assert.equal((await api('Bob','savePayment',{groupId:'A',memberId:role.id,accounts,revision:''})).status,200);
+const payment=await api('Alice','getPayment',{groupId:'A',memberId:role.id});assert.deepEqual(payment.accounts,accounts);
 assert.equal((await api('Carol','getPayment',{groupId:'A',memberId:role.id})).status,403);
 assert.equal((await api('Alice','getExpenseImages',{groupId:'A',expenseId:'absent'})).status,404);
 assert.equal((await api('Alice','saveExpenseImages',{groupId:'A',expenseId:'meal',images:[],revision:pics.revision})).status,200);

@@ -53,7 +53,8 @@ if(window.APP_CONFIG.lineApiBase){
   const saved=homeLoginTransfer.read();
   const secret=homeLoginTransfer.relaySecret();
   if(!saved&&!secret)return;
-  document.getElementById('status').textContent='正在接續 LINE 登入…';
+  const status=document.getElementById('status');
+  status.textContent='正在接續 LINE 登入…';
   checkingRelay=true;
   try{
    if(saved){await announceHomeSession(saved);return}
@@ -63,7 +64,12 @@ if(window.APP_CONFIG.lineApiBase){
    if(code&&secret===homeLoginTransfer.relaySecret()&&!user)await finishHomeLogin(code);
   }catch{
    // A later foreground check can retry after a connection failure.
-  }finally{checkingRelay=false}
+  }finally{
+   checkingRelay=false;
+   if(!user&&status.textContent==='正在接續 LINE 登入…'){
+    status.textContent=homeLoginTransfer.pending()?'等待 LINE 授權完成':'尚未登入';
+   }
+  }
  }
  function updateOpenInLine(){
   const hint=document.getElementById('openInLineHint');
@@ -104,7 +110,7 @@ if(window.APP_CONFIG.lineApiBase){
    if(!r.ok)throw Object.assign(Error(result.error||'雲端操作失敗'),{status:r.status});
    return result;
   }
-  if(action==='startHomeSession'||action==='getHomeSession')return fetchWithDeadline(options,read);
+  if(['startHomeSession','getHomeSession','publishHomeLoginRelay'].includes(action))return fetchWithDeadline(options,read);
   return read(await fetch(cfg.lineApiBase,options));
  }
  async function announceHomeSession(raw){
@@ -169,9 +175,13 @@ if(window.APP_CONFIG.lineApiBase){
  };
  document.getElementById('cloudLogin').hidden=true;
  if(installed)prepareHomeLogin();
- document.getElementById('resumeHomeLogin').onclick=()=>modal('完成主畫面登入',
-  '<p>貼上剛在 Safari 複製的登入接續碼。</p><label for="homeLoginCode">登入接續碼</label><textarea id="homeLoginCode" name="homeLoginCode" class="itinerary-note" rows="2" required></textarea>',
-  '完成登入',form=>finishHomeLogin(form.get('homeLoginCode')));
+ document.getElementById('resumeHomeLogin').onclick=async()=>{
+  await resumeHomeLogin();
+  if(user)return;
+  modal('完成主畫面登入',
+   '<p>如果 LINE 已授權，請貼上剛在 Safari 複製的登入接續碼。</p><label for="homeLoginCode">登入接續碼</label><textarea id="homeLoginCode" name="homeLoginCode" class="itinerary-note" rows="2" required></textarea>',
+   '完成登入',form=>finishHomeLogin(form.get('homeLoginCode')));
+ };
  updateOpenInLine();
  if(installed){
   setInterval(resumeHomeLogin,3000);
@@ -207,16 +217,16 @@ if(window.APP_CONFIG.lineApiBase){
     if(homeLogin&&homeKey){
      const code=await homeLoginTransfer.seal(homeKey,token());
      const relay=entry.searchParams.get('homeRelay');
+     let relayed=false;
      if(relay){
       try{
        await request('publishHomeLoginRelay',{relay,code});
-       modal('LINE 授權完成','<p>請從 iPhone 的 App 切換器把「分帳」往上滑關掉，再點主畫面的「分帳」圖示重新開啟，就會自動登入。</p>','完成',async()=>{});
-       return;
+       relayed=true;
       }catch(e){if(e.code==='line-auth')throw e}
      }
      window.opener?.postMessage({type:'split-home-login',code},entry.origin);
-     modal('接續主畫面登入',
-      '<p>LINE 授權已完成。複製接續碼後，回 iPhone 主畫面點「分帳」，再點「完成主畫面登入」。</p>'+
+     modal('LINE 授權完成',
+      '<p>回主畫面的「分帳」接續登入。'+(relayed?'若仍顯示尚未登入，點「完成主畫面登入」重新確認。':'')+'如有需要，可複製接續碼並貼回分帳。</p>'+
       `<label for="homeLoginCopy">登入接續碼</label><textarea id="homeLoginCopy" class="itinerary-note" rows="2" readonly>${code}</textarea>`,
       '複製接續碼',async()=>{
        await navigator.clipboard.writeText(code);
