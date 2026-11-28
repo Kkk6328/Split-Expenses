@@ -1,7 +1,7 @@
 'use strict';
 function expenseDays(expenses){const days=new Map();for(const e of [...expenses].sort((a,b)=>b.date.localeCompare(a.date)||b.created-a.created)){if(!days.has(e.date))days.set(e.date,{date:e.date,expenses:[],total:0});const day=days.get(e.date);day.expenses.push(e);day.total+=e.baseCents}return [...days.values()]}
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),uid=()=>crypto.randomUUID(),money=n=>new Intl.NumberFormat('zh-TW',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n/100);
-const storageKey=window.APP_CONFIG?.lineApiBase?'split-line-v1':'warm-split-v1';let state;try{state=JSON.parse(localStorage.getItem(storageKey));if(!state&&window.APP_CONFIG?.lineApiBase){const old=JSON.parse(localStorage.getItem('warm-split-v1')||'null');if(old)state={groups:old.groups.filter(g=>!g.cloud),current:null}}}catch{}state=state||{groups:[],current:null};let tab='expenses',profile=null,ready=false,openedBook='',itineraryView=null,itineraryDay='';
+const storageKey=window.APP_CONFIG?.lineApiBase?'split-line-v1':'warm-split-v1';let state;try{state=JSON.parse(localStorage.getItem(storageKey));if(!state&&window.APP_CONFIG?.lineApiBase){const old=JSON.parse(localStorage.getItem('warm-split-v1')||'null');if(old)state={groups:old.groups.filter(g=>!g.cloud),current:null}}}catch{}state=state||{groups:[],current:null};let tab='expenses',profile=null,ready=false,openedBook='',itineraryView=null,itineraryDay=null;
 const cfg=window.APP_CONFIG||{},activeGroups=()=>state.groups.filter(g=>!g.deletedAt&&(!cfg.lineApiBase||(cloud()&&g.cloud))),group=()=>activeGroups().find(g=>g.id===state.current),cloud=()=>!!window.WarmCloud?.user(),today=()=>new Date().toLocaleDateString('en-CA');
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',4000)}
 function persist(){
@@ -394,8 +394,8 @@ function itineraryTransportTotal(dayEntries,mode){
    count++;
    if(!option){missing++;return;}
    const m=itineraryMinutes(option.duration),c=itineraryWon(option.cost);
-   if(m===null||c===null){missing++;return;}
-   minutes+=m;cost+=c;
+   if(m===null||c===null)missing++;
+   minutes+=m??0;cost+=c??0;
    if(/估|即時|深夜|未含|比較|約|[–~～]/.test(option.duration+' '+option.cost+' '+option.method))approx=true;
   });
  }
@@ -426,12 +426,12 @@ function readMapUrl(form){
 function mapUrlField(value=''){
  return field('mapUrl','地址連結（選填）',value,'url','maxlength="2048" placeholder="例如：https://naver.me/…"');
 }
-function mapAddressMarkup(address,url,place,action=''){
+function mapAddressMarkup(address,url,place,action='',showAddress=true){
  const [name,localName]=itineraryPlaceNames(place);
  const search=[address,localName,name].find(text=>/[가-힣]/u.test(text||''));
  const custom=safeMapUrl(url);
  const href=custom||(search?`https://map.naver.com/p/search/${encodeURIComponent(search.trim())}`:'');
- return (address?`<span class="itinerary-place-detail"><small>地址</small>${esc(address)}</span>`:'')+
+ return (address&&showAddress?`<span class="itinerary-place-detail"><small>地址</small>${esc(address)}</span>`:'')+
   (href||action?`<div class="itinerary-map-actions">${href?`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${custom?'開啟地圖 ↗':'NAVER 地圖搜尋 ↗'}</a>`:''}${action}</div>`:'');
 }
 const itineraryMapKey=item=>JSON.stringify([item.place.trim(),(item.address||'').trim()]);
@@ -647,15 +647,25 @@ function renderItinerary(g,c){
   days.get(item.date).push(item);
  }
  const dates=[...days.keys()];
- if(itineraryDay&&!days.has(itineraryDay))itineraryDay='';
+ if(itineraryDay===null||itineraryDay&&!days.has(itineraryDay)){
+  const seoulDate=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});
+  itineraryDay=days.has(seoulDate)?seoulDate:(dates.find(date=>date>seoulDate)||'');
+ }
  const dayNumber=date=>1+Math.round((Date.parse(date)-Date.parse(dates[0]))/86400000);
  const shortDate=date=>date.slice(5).replace('-','/');
  const options=['',...dates].map(date=>`<button type="button" class="quiet" data-itinerary-day="${esc(date)}"
   aria-pressed="${date===itineraryDay}">${date?`第 ${dayNumber(date)} 天 <small>${esc(shortDate(date))}</small>`:'總覽'}</button>`);
  const visibleDays=itineraryDay?[[itineraryDay,days.get(itineraryDay)]]:[...days];
+ let party={};
+ try{party=JSON.parse(readPreference('transportParty',g.id))||{}}catch{}
+ const orderedDays=visibleDays.map(([date,entries])=>orderedItineraryDay(entries,g.itineraryOrder?.[date]));
  const transportPicker=items.some(item=>item.transport?.length)?`<div class="itinerary-transport-modes" role="group" aria-label="交通方式">
-  ${transportModes.map(([mode,label])=>`<button type="button" class="quiet" data-transport-mode="${mode}" aria-pressed="${mode===itineraryTransportMode}">${label} <span>${esc(itineraryTotalLabel(itineraryTransportTotal(visibleDays.map(([date,entries])=>orderedItineraryDay(entries,g.itineraryOrder?.[date])),mode),mode))}</span></button>`).join('')}
- </div><p class="hint">交通合計不含景點停留；每段採一個預設方案。地鐵按成人每人、搭車按每車計價；備選不計入。*估價或加成未含，依各段說明。</p>`:'';
+  ${transportModes.map(([mode,label])=>`<button type="button" class="quiet" data-transport-mode="${mode}" aria-pressed="${mode===itineraryTransportMode}">${label} <span>${esc(itineraryTotalLabel(itineraryTransportTotal(orderedDays,mode),mode))}</span></button>`).join('')}
+ </div><p class="hint">交通合計不含景點停留；每段採一個預設方案。地鐵按成人每人、搭車按每車計價；備選不計入。*估價或加成未含，依各段說明。</p>
+ <div class="row itinerary-party">
+  <label>全額票價人數 <input id="itineraryRiders" type="number" min="0" max="100" step="1" value="${esc(party.riders??g.members.length)}"></label>
+  <label>搭車台數 <input id="itineraryCars" type="number" min="1" max="20" step="1" value="${esc(party.cars??1)}"></label>
+ </div><p class="hint" id="itineraryPartyTotal" aria-live="polite"></p>`:'';
  c.innerHTML=notice+`<div class="itinerary-days" role="group" aria-label="行程日期">${options.join('')}</div>`+transportPicker+
   visibleDays.map(([date,entries])=>{
    const ordered=orderedItineraryDay(entries,g.itineraryOrder?.[date]);
@@ -673,18 +683,20 @@ function renderItinerary(g,c){
     const [place,localName]=itineraryPlaceNames(item.place);
     const hasNotes=item.sharedNote||item.personalNote;
     const mapButton=editable?`<button type="button" class="quiet" data-itinerary-map="${esc(item.id)}" aria-label="設定 ${esc(place)} 的地址連結">設定連結</button>`:'';
-    const mapAddress=mapAddressMarkup(item.address,g.itineraryMapLinks?.[itineraryMapKey(item)],item.place,mapButton);
+    const mapAddress=mapAddressMarkup(item.address,g.itineraryMapLinks?.[itineraryMapKey(item)],item.place,mapButton,false);
     return `${itineraryLegMarkup(previous,item,previous?.id!==originalPrevious.get(item.id))}<article class="itinerary-item${item.endTime?' has-time-range':''}">
      <span class="itinerary-clock">${item.time?`<time datetime="${esc(item.date+'T'+item.time)}">${esc(item.time)}</time>`:'未定時間'}${item.endTime?`–<time datetime="${esc(item.date+'T'+item.endTime)}">${esc(item.endTime)}</time>`:''}</span>
      <strong class="itinerary-item-name">${esc(place)}</strong>
+     ${mapAddress}
      <div class="itinerary-item-actions">
+      <button type="button" class="quiet" data-itinerary-expense="${esc(item.id)}">記一筆</button>
       <button type="button" class="quiet itinerary-recommendation-button" data-itinerary-recommendations="${esc(item.id)}" aria-label="${esc(item.place)}的行程推薦${count?`（${count} 筆）`:''}">推薦${count?` ${count}`:''}</button>
       ${editable?`<button type="button" class="itinerary-edit" data-itinerary="${esc(item.id)}" aria-label="編輯 ${esc(item.place)}">編輯 ›</button>`:''}
      </div>
-     ${localName||mapAddress||item.openingHours||hasNotes?`<details class="itinerary-item-details">
+     ${localName||item.address||item.openingHours||hasNotes?`<details class="itinerary-item-details">
       <summary>${hasNotes?'地點詳情與備註':'地點詳情'}</summary>
       ${localName?`<span class="itinerary-place-detail" lang="ko">${esc(localName)}</span>`:''}
-      ${mapAddress}
+      ${item.address?`<span class="itinerary-place-detail"><small>地址</small>${esc(item.address)}</span>`:''}
       ${item.openingHours?`<span class="itinerary-place-detail"><small>營業時間</small>${esc(item.openingHours)}</span>`:''}
       ${item.sharedNote?`<span class="itinerary-item-note"><small>所有成員可見</small>${esc(item.sharedNote)}</span>`:''}
       ${item.personalNote?`<span class="itinerary-item-note"><small>🔒 僅自己可見</small>${esc(item.personalNote)}</span>`:''}
@@ -692,6 +704,26 @@ function renderItinerary(g,c){
     </article>`;
    }).join('')}</section>`;
   }).join('');
+ const riders=$('itineraryRiders'),cars=$('itineraryCars');
+ if(riders&&cars){
+  const updateParty=()=>{
+   if(!riders.value||!cars.value||!riders.checkValidity()||!cars.checkValidity())return;
+   const transit=itineraryTransportTotal(orderedDays,'transit');
+   const car=itineraryTransportTotal(orderedDays,'car');
+   const won=amount=>'₩'+amount.toLocaleString('en-US');
+   const estimate=(total,count)=>total.count?won(total.cost*count)+(total.missing?'（有路段待補）':''):'無交通資料';
+   $('itineraryPartyTotal').textContent=`全團預估｜地鐵 ${estimate(transit,+riders.value)}（按全額票價） · 搭車 ${estimate(car,+cars.value)}（各車同價估算）`;
+   try{localStorage.setItem(preferenceKey('transportParty',g.id),JSON.stringify({riders:+riders.value,cars:+cars.value}))}catch{}
+  };
+  riders.oninput=cars.oninput=updateParty;
+  updateParty();
+ }
+ c.querySelectorAll('[data-itinerary-expense]').forEach(button=>{
+  button.onclick=()=>{
+   const item=items.find(item=>item.id===button.dataset.itineraryExpense);
+   editExpense(null,{title:itineraryPlaceNames(item.place)[0].slice(0,80),date:item.date,currency:'KRW'}).catch(error=>toast(error.message));
+  };
+ });
  c.querySelectorAll('[data-itinerary-day]').forEach(button=>{
   button.onclick=()=>{
    itineraryDay=button.dataset.itineraryDay;
@@ -1123,7 +1155,7 @@ async function saveBookNote(g,previous,nextNote){
 function editBookNote(g,note,images=noteImages(note)){
  const notes=g.bookNotes||[];
  const categories=[...new Set(notes.map(entry=>entry.category))];
- const selected=note?.category||notes.at(-1)?.category||'';
+ const selected=note?.category||bookNoteCategory||notes.at(-1)?.category||'';
  const id=note?.id||uid();
  let readImages;
  modal(note?'編輯記事':'新增記事',
@@ -1177,12 +1209,15 @@ function render(){const g=group();
  const bookKey=g?preferenceKey('book',g.id):'';
  if(openedBook!==bookKey){
   openedBook=bookKey;
-  tab=g?pinnedTab(g)||'expenses':'expenses';
+  const previousTab=g&&window.splitRestoringUpdate?readPreference('recentTab',g.id):null;
+  tab=g&&Object.hasOwn(bookTabs,previousTab)?previousTab:g?pinnedTab(g)||'expenses':'expenses';
+  if(g)window.splitRestoringUpdate=false;
   itineraryView=null;
-  itineraryDay='';
+  itineraryDay=null;
   bookNoteCategory='';
   if(g)try{localStorage.setItem(preferenceKey('current'),g.id)}catch{}
  }
+ if(g)try{localStorage.setItem(preferenceKey('recentTab',g.id),tab)}catch{}
  if(tab!=='itinerary')itineraryView=null;
 if(tab!=='notes')notePhotoObserver?.disconnect();
 if(tab!=='phrases')stopTravelSpeech();
@@ -1296,7 +1331,7 @@ function repaymentHistory(book,container){
 }
 
 async function commit(next,options){await save(next,options);state.groups[state.groups.findIndex(g=>g.id===next.id)]=next;persist();render()}
-async function editExpense(id){const g=group(),e=g.expenses.find(e=>e.id===id);const draftId=e?.id||uid();let images=[],imageRevision='',photoAvailable=true,readImages=null,expenseSaved=false;if(e&&cfg.lineApiBase){try{await requireMedia();const data=await api('getExpenseImages',{groupId:g.id,expenseId:e.id});images=data.images;imageRevision=data.revision}catch(error){photoAvailable=false;toast('圖片暫時無法載入，可先編輯費用：'+error.message)}}if(group()?.id!==g.id)return;const initialImages=JSON.stringify(images);const opt=(v,label)=>`<option value="${v}" ${e?.currency===v?'selected':''}>${label}</option>`;modal(e?'編輯這筆費用':'新增費用',field('title','花費名稱',e?.title||'','text','required maxlength="80" placeholder="例如：安國的午餐"')+'<div class="row"><div>'+field('amount','原幣金額',e?.amount||'','number','required min="0.01" max="1000000000" step="0.01"')+'</div><div><label for="currency">幣別</label><select id="currency" name="currency">'+[['TWD','TWD 新台幣'],['KRW','KRW 韓元'],['JPY','JPY 日圓'],['USD','USD 美元'],['EUR','EUR 歐元'],['CNY','CNY 人民幣'],['HKD','HKD 港幣'],['THB','THB 泰銖']].map(a=>opt(...a)).join('')+'</select></div></div>'+field('rate','當時匯率：1 單位外幣 = 多少 TWD',e?.rate||1,'number','required min="0.000001" max="1000000" step="any"')+'<p class="hint" id="conversion"></p><div class="row date-category-row"><div>'+field('date','消費日期',e?.date||today(),'date','required')+'</div><div><label for="category">分類</label><select id="category" name="category">'+[["🍴","餐飲"],["🍳","早餐"],["🍜","麵食"],["🍚","正餐"],["🍖","烤肉"],["🍣","日式料理"],["🍕","速食"],["☕","咖啡"],["🥤","飲料"],["🍰","甜點"],["🍦","冰品"],["🍺","酒水"],["🏠","住宿"],["🏨","飯店"],["🚕","計程車"],["🚇","地鐵"],["🚌","公車"],["🚆","火車"],["✈️","機票"],["🚗","租車"],["⛽","加油"],["🅿️","停車"],["🛍","購物"],["🛒","超市"],["👕","衣服"],["👟","鞋子"],["💄","美妝"],["🎁","伴手禮"],["🎟","門票"],["🎢","遊樂園"],["🎬","電影"],["🎤","唱歌"],["🎮","遊戲"],["🏛️","展覽"],["💆","按摩"],["💊","藥品"],["🏥","醫療"],["📱","網路／SIM 卡"],["🧺","洗衣"],["🧾","其他"]].map(([v,label])=>`<option value="${v}" ${(e?.category==='🧋'?'🥤':e?.category)===v?'selected':''}>${v} ${label}</option>`).join('')+'</select></div></div><label for="payer">誰先付款？</label><select id="payer" name="payer">'+g.members.map(m=>`<option value="${m.id}" ${e?.payer===m.id?'selected':''}>${esc(m.name)}</option>`).join('')+'</select><label>分給誰？（平均分攤）</label>'+g.members.map(m=>`<label class="check"><input type="checkbox" name="split" value="${m.id}" ${!e||e.split.includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')+'<h3 class="expense-photo-heading">收據／照片（選填）</h3>'+(photoAvailable?'<div id="photoEditor"></div>':'<p class="hint">圖片暫時無法載入，原有圖片會保留。請稍後重試。</p>')+(e?'<p><button type="button" id="removeExpense" class="quiet">刪除這筆費用</button></p>':''),'儲存這筆費用',async f=>{const currency=f.get('currency'),amount=Number(f.get('amount')),rate=currency==='TWD'?1:Number(f.get('rate')),split=f.getAll('split'),baseCents=Math.round(amount*rate*100);if(!split.length)throw Error('請至少選擇一位分攤成員');if(!Number.isSafeInteger(baseCents)||baseCents<1||!Number.isFinite(rate)||rate<=0)throw Error('請確認金額與匯率');const title=f.get('title').trim();if(!title)throw Error('請填寫花費名稱');const expense={id:draftId,title,amount,currency,rate,baseCents,split,payer:f.get('payer'),date:f.get('date'),category:f.get('category'),created:e?.created||Date.now()};const selectedImages=readImages?await readImages():images,imagesChanged=photoAvailable&&JSON.stringify(selectedImages)!==initialImages;if(imagesChanged)await requireMedia();const latest=state.groups.find(x=>x.id===g.id);if(!latest||latest.deletedAt)throw Error('帳本已變更，請重新開啟');const next=structuredClone(latest),index=next.expenses.findIndex(x=>x.id===draftId);if(e&&index<0)throw Error('這筆費用已被刪除，請重新同步');if(index>=0){
+async function editExpense(id,draft={}){const g=group(),e=g.expenses.find(e=>e.id===id);const draftId=e?.id||uid();let images=[],imageRevision='',photoAvailable=true,readImages=null,expenseSaved=false;if(e&&cfg.lineApiBase){try{await requireMedia();const data=await api('getExpenseImages',{groupId:g.id,expenseId:e.id});images=data.images;imageRevision=data.revision}catch(error){photoAvailable=false;toast('圖片暫時無法載入，可先編輯費用：'+error.message)}}if(group()?.id!==g.id)return;const initialImages=JSON.stringify(images);const opt=(v,label)=>`<option value="${v}" ${(e?.currency||draft.currency)===v?'selected':''}>${label}</option>`;modal(e?'編輯這筆費用':'新增費用',field('title','花費名稱',e?.title||draft.title||'','text','required maxlength="80" placeholder="例如：安國的午餐"')+'<div class="row"><div>'+field('amount','原幣金額',e?.amount||'','number','required min="0.01" max="1000000000" step="0.01"')+'</div><div><label for="currency">幣別</label><select id="currency" name="currency">'+[['TWD','TWD 新台幣'],['KRW','KRW 韓元'],['JPY','JPY 日圓'],['USD','USD 美元'],['EUR','EUR 歐元'],['CNY','CNY 人民幣'],['HKD','HKD 港幣'],['THB','THB 泰銖']].map(a=>opt(...a)).join('')+'</select></div></div>'+field('rate','當時匯率：1 單位外幣 = 多少 TWD',e?.rate??(draft.currency?'':1),'number','required min="0.000001" max="1000000" step="any"')+'<p class="hint" id="conversion"></p><div class="row date-category-row"><div>'+field('date','消費日期',e?.date||draft.date||today(),'date','required')+'</div><div><label for="category">分類</label><select id="category" name="category">'+[["🍴","餐飲"],["🍳","早餐"],["🍜","麵食"],["🍚","正餐"],["🍖","烤肉"],["🍣","日式料理"],["🍕","速食"],["☕","咖啡"],["🥤","飲料"],["🍰","甜點"],["🍦","冰品"],["🍺","酒水"],["🏠","住宿"],["🏨","飯店"],["🚕","計程車"],["🚇","地鐵"],["🚌","公車"],["🚆","火車"],["✈️","機票"],["🚗","租車"],["⛽","加油"],["🅿️","停車"],["🛍","購物"],["🛒","超市"],["👕","衣服"],["👟","鞋子"],["💄","美妝"],["🎁","伴手禮"],["🎟","門票"],["🎢","遊樂園"],["🎬","電影"],["🎤","唱歌"],["🎮","遊戲"],["🏛️","展覽"],["💆","按摩"],["💊","藥品"],["🏥","醫療"],["📱","網路／SIM 卡"],["🧺","洗衣"],["🧾","其他"]].map(([v,label])=>`<option value="${v}" ${(e?.category==='🧋'?'🥤':e?.category)===v?'selected':''}>${v} ${label}</option>`).join('')+'</select></div></div><label for="payer">誰先付款？</label><select id="payer" name="payer">'+g.members.map(m=>`<option value="${m.id}" ${e?.payer===m.id?'selected':''}>${esc(m.name)}</option>`).join('')+'</select><label>分給誰？（平均分攤）</label>'+g.members.map(m=>`<label class="check"><input type="checkbox" name="split" value="${m.id}" ${!e||e.split.includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')+'<h3 class="expense-photo-heading">收據／照片（選填）</h3>'+(photoAvailable?'<div id="photoEditor"></div>':'<p class="hint">圖片暫時無法載入，原有圖片會保留。請稍後重試。</p>')+(e?'<p><button type="button" id="removeExpense" class="quiet">刪除這筆費用</button></p>':''),'儲存這筆費用',async f=>{const currency=f.get('currency'),amount=Number(f.get('amount')),rate=currency==='TWD'?1:Number(f.get('rate')),split=f.getAll('split'),baseCents=Math.round(amount*rate*100);if(!split.length)throw Error('請至少選擇一位分攤成員');if(!Number.isSafeInteger(baseCents)||baseCents<1||!Number.isFinite(rate)||rate<=0)throw Error('請確認金額與匯率');const title=f.get('title').trim();if(!title)throw Error('請填寫花費名稱');const expense={id:draftId,title,amount,currency,rate,baseCents,split,payer:f.get('payer'),date:f.get('date'),category:f.get('category'),created:e?.created||Date.now()};const selectedImages=readImages?await readImages():images,imagesChanged=photoAvailable&&JSON.stringify(selectedImages)!==initialImages;if(imagesChanged)await requireMedia();const latest=state.groups.find(x=>x.id===g.id);if(!latest||latest.deletedAt)throw Error('帳本已變更，請重新開啟');const next=structuredClone(latest),index=next.expenses.findIndex(x=>x.id===draftId);if(e&&index<0)throw Error('這筆費用已被刪除，請重新同步');if(index>=0){
  const prior=next.expenses[index];
  if(next.settlements.some(s=>paymentApplications(s).some(part=>part.expenseId===draftId))){
   const priorShares=new Map(allocations(prior).map(a=>[a.id,a.amount]));
@@ -1304,7 +1339,26 @@ async function editExpense(id){const g=group(),e=g.expenses.find(e=>e.id===id);c
   if(prior.payer!==expense.payer||nextShares.length!==priorShares.size||nextShares.some(a=>priorShares.get(a.id)!==a.amount))throw Error('請先到分帳結算撤銷這筆費用的付款紀錄，再修改分攤金額或付款人。');
  }
  next.expenses[index]=expense;
-}else next.expenses.push(expense);await commit(next);expenseSaved=true;if(imagesChanged){try{const result=await api('saveExpenseImages',{groupId:g.id,expenseId:draftId,images:selectedImages,revision:imageRevision});imageRevision=result.revision}catch(error){throw Error('費用已儲存，圖片尚未儲存。請再按儲存重試；不會重複新增費用。'+error.message)}}toast('費用'+(imagesChanged?'與圖片':'')+'已儲存')});if(photoAvailable)readImages=imageEditor(images,3);const update=()=>{const twd=$('currency').value==='TWD';$('f-rate').readOnly=twd;if(twd)$('f-rate').value=1;$('conversion').textContent=`換算約 NT$ ${money(Math.round(Number($('f-amount').value)*Number($('f-rate').value)*100))}，此匯率只套用到本筆費用。`};['currency','f-amount','f-rate'].forEach(id=>$(id).oninput=update);update();if(e)$('removeExpense').onclick=()=>{modal('刪除費用',`<p>確定刪除「${esc(e.title)}」？</p>`,'確定刪除',async()=>{const latest=group();if(latest?.id!==g.id)throw Error('帳本已更新，請重新開啟');if(latest.settlements.some(s=>paymentApplications(s).some(part=>part.expenseId===e.id)))throw Error('請先到分帳結算撤銷這筆費用的付款紀錄，再刪除費用。');const next=structuredClone(latest);next.expenses=next.expenses.filter(x=>x.id!==e.id);await commit(next)})}}
+}else next.expenses.push(expense);await commit(next);expenseSaved=true;if(imagesChanged){try{const result=await api('saveExpenseImages',{groupId:g.id,expenseId:draftId,images:selectedImages,revision:imageRevision});imageRevision=result.revision}catch(error){throw Error('費用已儲存，圖片尚未儲存。請再按儲存重試；不會重複新增費用。'+error.message)}}toast('費用'+(imagesChanged?'與圖片':'')+'已儲存')});if(photoAvailable)readImages=imageEditor(images,3);const update=()=>{
+ const currency=$('currency').value,twd=currency==='TWD';
+ const rateInput=$('f-rate');
+ rateInput.readOnly=twd;
+ if(twd)rateInput.value=1;
+ const amount=Number($('f-amount').value),rate=Number(rateInput.value);
+ const baseCents=Math.round(amount*rate*100);
+ const split=[...$('form').querySelectorAll('input[name="split"]:checked')].map(input=>input.value);
+ const preview=$('conversion');
+ if(baseCents<1||!Number.isSafeInteger(baseCents)){
+  preview.textContent='填寫金額與匯率後查看台幣換算及分攤。';
+  return;
+ }
+ const shares=allocations({baseCents,split}).map(share=>`${name(g,share.id)} NT$ ${money(share.amount)}`);
+ preview.textContent=`${currency} ${amount.toLocaleString('en-US')} × ${rate} ＝ NT$ ${money(baseCents)}`+
+  (shares.length?'｜'+shares.join('、'):'｜請選擇分攤成員');
+};
+['currency','f-amount','f-rate'].forEach(id=>$(id).oninput=update);
+$('form').querySelectorAll('input[name="split"]').forEach(input=>{input.onchange=update});
+update();if(e)$('removeExpense').onclick=()=>{modal('刪除費用',`<p>確定刪除「${esc(e.title)}」？</p>`,'確定刪除',async()=>{const latest=group();if(latest?.id!==g.id)throw Error('帳本已更新，請重新開啟');if(latest.settlements.some(s=>paymentApplications(s).some(part=>part.expenseId===e.id)))throw Error('請先到分帳結算撤銷這筆費用的付款紀錄，再刪除費用。');const next=structuredClone(latest);next.expenses=next.expenses.filter(x=>x.id!==e.id);await commit(next)})}}
 async function requireMemberVersion(){try{const cap=await api('capabilities');if(cap.membershipVersion<3)throw Error('version')}catch(e){if(e.code==='line-auth'||e.status===401)throw e;if(e.status===400||e.message==='version'||e.message==='未知操作')throw Error('邀請功能尚未啟用，請先完成後端更新。現有帳本仍可記帳。');throw e}}
 async function invite(){const g=group();if(!g.cloud){if(!cloud()){toast(cfg.lineApiBase?'請先點右上角 LINE 登入':'請先點右上角 Google 共用登入，即可免費共用帳本');return}modal('啟用多人共用','<p>將這本帳本上傳至雲端，之後可透過邀請連結加入。</p>','啟用共用',async()=>{const r=await api('create',{group:g});state.groups[state.groups.findIndex(x=>x.id===g.id)]=r.group;persist();render();toast('已啟用共用，請再點邀請成員')});return}try{if(cfg.lineApiBase)await requireMemberVersion();const {invite}=await api('invite',{groupId:g.id});const url=new URL(location.href);url.search='';url.hash='join='+invite;const text=`邀請你加入「${g.name}」帳本\n${url.href}`;if(ready&&liff.isApiAvailable('shareTargetPicker')){await liff.shareTargetPicker([{type:'text',text}])}else{try{await navigator.clipboard.writeText(text);toast('邀請連結已複製，可貼到 LINE 給成員')}catch{modal('分享邀請連結',`<p>將以下連結傳給要加入此帳本的朋友。</p><label for="inviteLink">邀請連結</label><input id="inviteLink" readonly value="${esc(url.href)}"><p class="hint">長按連結即可複製。只有加入此帳本的人才能查看內容。</p>`,'完成',async()=>{})}}}catch(e){toast(e.message)}}
 function exportCSV(){const g=group();const rows=[['日期','項目','幣別','原幣金額','匯率（TWD/原幣）','台幣金額','付款人','分攤成員'],...g.expenses.map(e=>[e.date,e.title,e.currency,e.amount,e.rate,(e.baseCents/100).toFixed(2),name(g,e.payer),e.split.map(id=>name(g,id)).join('、')])];const safe=s=>/^[=+@\-\t\r]/.test(String(s))?"'"+s:String(s);const blob=new Blob(['\ufeff'+rows.map(r=>r.map(s=>'"'+safe(s).replace(/"/g,'""')+'"').join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=g.name.replace(/[\\/:*?"<>|]/g,'_')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}

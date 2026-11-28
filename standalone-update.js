@@ -7,6 +7,8 @@
  const initial = new URL(location.href);
  const justUpdated = initial.searchParams.has('_update');
  if (justUpdated) {
+  window.splitRestoringUpdate = true;
+  toast('已載入新版');
   initial.searchParams.delete('_update');
   history.replaceState(history.state, '', initial.href);
  }
@@ -43,6 +45,12 @@
      toast('請先關閉目前的視窗，再載入新版。');
      return;
     }
+    if (homeLoginTransfer.pending()) {
+     toast('請先完成 LINE 登入，再載入新版。');
+     return;
+    }
+    button.disabled = true;
+    button.textContent = '正在載入新版…';
     const next = new URL(location.href);
     next.searchParams.set('_update', String(Date.now()));
     location.replace(next.href);

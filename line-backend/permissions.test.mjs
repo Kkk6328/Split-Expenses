@@ -14,7 +14,7 @@ const base=id=>({id,name:id,members:[{id:'fake',name:'Fake'}],expenses:[],settle
 assert.equal((await api('bad','list')).status,401);
 let a=(await api('Alice','create',{group:base('A')})).group;
 let b=(await api('Bob','create',{group:base('B')})).group;
-assert.deepEqual(a.members,[{id:'Alice',name:'Name Alice'}]);
+assert.deepEqual(a.members,[{id:'Alice',name:'Name Alice',lineName:'Name Alice'}]);
 assert.deepEqual((await api('Alice','list')).groups.map(g=>g.id),['A']);
 assert.deepEqual((await api('Bob','list')).groups.map(g=>g.id),['B']);
 assert.equal((await api('Bob','save',{group:a,version:a.version})).status,403);
