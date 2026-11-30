@@ -1054,6 +1054,7 @@ function renderBookNotes(g,c){
   ${notes.map(note=>`<article class="book-note${note.purchased===true?' is-purchased':''}">
    <div class="book-note-heading"><div class="book-note-title"><label class="note-purchased-toggle"><input type="checkbox" data-note-purchased="${esc(note.id)}" ${note.purchased===true?'checked':''} ${pendingNotePurchases.has(g.id+':'+note.id)?'disabled':''} aria-label="${note.purchased===true?'取消已買到':'標記已買到'}：${esc(note.title)}"><span>${note.purchased===true?'已買到 ✓':'買到了打勾'}</span></label><h4>${esc(note.title)}</h4></div>
     <button type="button" class="quiet" data-edit-book-note="${esc(note.id)}" aria-label="編輯記事 ${esc(note.title)}">編輯</button></div>
+   <small class="hint">新增者：${esc(note.creatorName||'未記錄')}</small>
    ${note.address||note.mapUrl?mapAddressMarkup(note.address,note.mapUrl,note.title):''}
    ${note.text?`<p>${esc(note.text)}</p>`:''}
    ${note.purchaseNote?`<div class="book-note-purchase"><strong>購買備註</strong><p>${esc(note.purchaseNote)}</p></div>`:''}
@@ -1183,7 +1184,9 @@ function editBookNote(g,note,images=noteImages(note)){
    if(!category||!title)throw Error('請填寫分類和標題');
    const address=form.get('noteAddress').trim(),mapUrl=readMapUrl(form);
    const purchaseNote=form.get('purchaseNote').trim();
+   const creatorName=note?note.creatorName:(window.WarmCloud?.user()?.displayName||signedInMember(g)?.lineName||signedInMember(g)?.name||'').trim();
    await saveBookNote(g,note,{id,category,title,text:form.get('noteText').trim(),images:[...await readImages()],
+    ...(creatorName?{creatorName}:{}),
     ...(note?.purchased===true?{purchased:true}:{}),
     ...(purchaseNote?{purchaseNote}:{}),...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
   });
