@@ -1132,16 +1132,16 @@ function renderBookNotes(g,c){
   };
  });
 }
-async function saveBookNote(g,previous,nextNote){
+async function saveBookNote(g,previous,nextNote,{moveFirst=false}={}){
  const current=group();
  if(current?.id!==g.id)throw Error('帳本已切換，請重新開啟記事');
  const notes=current.bookNotes||[];
  const latest=notes.find(note=>note.id===(previous||nextNote).id);
- if(JSON.stringify(latest)===JSON.stringify(nextNote||undefined))return;
+ if(JSON.stringify(latest)===JSON.stringify(nextNote||undefined)&&(!moveFirst||notes[0]?.id===nextNote.id))return;
  if(JSON.stringify(latest)!==JSON.stringify(previous)){
   throw Error('這篇記事已更新，請重新開啟後再試');
  }
- const bookNotes=previous?notes.flatMap(note=>note.id===previous.id?(nextNote?[nextNote]:[]):[note]):[...notes,nextNote];
+ const bookNotes=moveFirst?[nextNote,...notes.filter(note=>note.id!==nextNote.id)]:previous?notes.flatMap(note=>note.id===previous.id?(nextNote?[nextNote]:[]):[note]):[...notes,nextNote];
  const next={...structuredClone(current),bookNotes};
  const separateNoteImages=Boolean(g.cloud&&cfg.lineApiBase&&(await api('capabilities')).noteImageVersion>=1);
  if(!separateNoteImages&&nextNote&&JSON.stringify(next).length>500000)throw Error('帳本容量已滿，請減少圖片後再儲存');
@@ -1176,6 +1176,7 @@ function editBookNote(g,note,images=noteImages(note)){
    <label for="bookNotePurchase">購買備註（選填）</label>
    <textarea class="itinerary-note itinerary-note-fit" id="bookNotePurchase" name="purchaseNote" rows="2" maxlength="2000" placeholder="例如：買 2 盒、要 02 色，缺貨可換 03 色">${esc(note?.purchaseNote||'')}</textarea>
    <div id="photoEditor"></div>
+   ${note?'<label class="check"><input type="checkbox" name="moveNoteFirst">移到記事列表最前面</label>':''}
    ${g.cloud?'<p class="hint">記事與圖片會同步給此帳本的成員。</p>':''}
    ${note?'<button type="button" id="removeBookNote" class="quiet danger">刪除記事</button>':''}`,
   '儲存記事',async form=>{
@@ -1188,7 +1189,7 @@ function editBookNote(g,note,images=noteImages(note)){
    await saveBookNote(g,note,{id,category,title,text:form.get('noteText').trim(),images:[...await readImages()],
     ...(creatorName?{creatorName}:{}),
     ...(note?.purchased===true?{purchased:true}:{}),
-    ...(purchaseNote?{purchaseNote}:{}),...(address?{address}:{}),...(mapUrl?{mapUrl}:{})});
+    ...(purchaseNote?{purchaseNote}:{}),...(address?{address}:{}),...(mapUrl?{mapUrl}:{})},{moveFirst:form.has('moveNoteFirst')});
   });
  const categoryPicker=$('f-noteCategory'),categoryName=$('f-noteCategoryName');
  categoryPicker.onchange=()=>{
