@@ -8,11 +8,20 @@
  <title>分享行程</title>
  <link rel="stylesheet" href="style.css">
  <script src="config.js" defer></script>
- <script src="itinerary-guest.js" defer></script>
+ <script src="itinerary-guest.js?v=2" defer></script>
+ <style>
+  .guest-book { width: min(100% - 32px, 940px); margin: 20px auto; }
+  .guest-book h1 { margin: 0 0 18px; font-size: 24px; }
+  .guest-book .itinerary-transport-modes { margin-bottom: 20px; }
+  @media (max-width: 600px) {
+   .guest-book { width: 100%; margin: 0; }
+   .guest-book .itinerary-map-actions { grid-column: 2; grid-row: 1; justify-self: end; }
+  }
+ </style>
 </head>
 <body>
- <main>
-  <h1>分享行程</h1>
+ <main class="book guest-book">
+  <h1>行程</h1>
   <p role="status" id="guestStatus">載入行程中…</p>
   <div id="guestItinerary"></div>
  </main>
