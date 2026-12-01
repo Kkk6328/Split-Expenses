@@ -9,14 +9,42 @@ function applyLineProfile(member, verified) {
  if(picture.length<=2048&&/^https:\/\/profile\.line-scdn\.net\/[a-zA-Z0-9_/?&=.%+~-]+$/.test(picture))member.linePicture=picture;
  else delete member.linePicture;
 }
-async function itinerary(db, bookId, user, body){
- // Keep notes outside the shared book payload. D1 returns private notes only to their author.
- await db.prepare(`CREATE TABLE IF NOT EXISTS book_itinerary (
+const itineraryTable=`CREATE TABLE IF NOT EXISTS book_itinerary (
   book_id TEXT NOT NULL, id TEXT NOT NULL, author TEXT NOT NULL,
   date TEXT NOT NULL, time TEXT NOT NULL, place TEXT NOT NULL,
   note TEXT NOT NULL, private_note INTEGER NOT NULL, revision TEXT NOT NULL,
   PRIMARY KEY (book_id, id)
- )`).run();
+ )`;
+
+const itineraryShareTable=`CREATE TABLE IF NOT EXISTS itinerary_shares (
+ book_id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, date TEXT NOT NULL
+)`;
+
+async function publicItinerary(db, token){
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))fail('行程分享連結無效',404);
+ await db.prepare(itineraryShareTable).run();
+ const share=await db.prepare(`SELECT s.book_id,s.date FROM itinerary_shares s
+  JOIN books b ON b.id=s.book_id
+  WHERE s.token=? AND NOT COALESCE(json_extract(b.data,'$.deletedAt'),0)`).bind(token).first();
+ if(!share)fail('行程分享已關閉或連結無效',404);
+ await db.prepare(itineraryTable).run();
+ const {results}=await db.prepare(`SELECT i.date,substr(i.time,1,5) AS time,substr(i.time,7) AS endTime,i.place,
+  CASE WHEN i.private_note=2 THEN json_extract(i.note,'$.address') END AS address,
+  CASE WHEN i.private_note=2 THEN json_extract(i.note,'$.openingHours') END AS openingHours,
+  CASE i.private_note WHEN 0 THEN i.note WHEN 2 THEN json_extract(i.note,'$.shared') END AS sharedNote,
+  CASE WHEN i.private_note=2 THEN json_extract(i.note,'$.transport') END AS transportJson
+  FROM book_itinerary i JOIN itinerary_shares s ON s.book_id=i.book_id AND s.token=?
+  JOIN books b ON b.id=s.book_id AND NOT COALESCE(json_extract(b.data,'$.deletedAt'),0)
+  WHERE (s.date='' OR i.date=s.date)
+  ORDER BY i.date, i.time='', i.time, i.id`).bind(token).all();
+ return {items:results.map(({transportJson,...item})=>({...item,
+  transport:JSON.parse(transportJson||'[]').map(({method,duration})=>({method,duration}))
+ }))};
+}
+
+async function itinerary(db, bookId, user, body){
+ // Keep notes outside the shared book payload. D1 returns private notes only to their author.
+ await db.prepare(itineraryTable).run();
  if(body.action==='listItinerary'){
   const {results}=await db.prepare(`SELECT id, date, substr(time,1,5) AS time, substr(time,7) AS endTime, place,
    CASE WHEN private_note=2 THEN COALESCE(json_extract(note,'$.transport'),'[]') ELSE '[]' END AS transportJson,
@@ -177,7 +205,8 @@ async function sessionHash(token) {
  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
 }
 function payload(g){const {canDelete,owner,access,joinToken,...rest}=g;return rest}
-export default {async fetch(req,env){const headers={'Access-Control-Allow-Origin':env.APP_ORIGIN,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin','Content-Type':'application/json','Cache-Control':'no-store'};const reply=(o,status=200)=>new Response(JSON.stringify(o),{status,headers});if(req.method==='OPTIONS')return new Response(null,{status:204,headers});if(req.method!=='POST')return reply({error:'Method not allowed'},405);try{if(req.headers.get('Origin')&&req.headers.get('Origin')!==env.APP_ORIGIN)fail('來源不允許',403);const raw=await req.text();if(raw.length>1250000)fail('資料過大',413);const b=JSON.parse(raw);if(raw.length>750000&&!(b.action==='save'&&b.separateNoteImages===true))fail('資料過大',413);if(b.action==='readHomeLoginRelay'){
+export default {async fetch(req,env){const headers={'Access-Control-Allow-Origin':env.APP_ORIGIN,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin','Content-Type':'application/json','Cache-Control':'no-store'};const reply=(o,status=200)=>new Response(JSON.stringify(o),{status,headers});if(req.method==='OPTIONS')return new Response(null,{status:204,headers});if(req.method!=='POST')return reply({error:'Method not allowed'},405);try{if(req.headers.get('Origin')&&req.headers.get('Origin')!==env.APP_ORIGIN)fail('來源不允許',403);const raw=await req.text();if(raw.length>1250000)fail('資料過大',413);const b=JSON.parse(raw);if(raw.length>750000&&!(b.action==='save'&&b.separateNoteImages===true))fail('資料過大',413);if(b.action==='getSharedItinerary')return reply(await publicItinerary(env.DB,b.token));
+if(b.action==='readHomeLoginRelay'){
  if(!relayId(b.secret))fail('登入請求無效');
  await env.DB.prepare(relayTable).run();
  const row=await env.DB.prepare('SELECT code FROM home_login_relay WHERE id=? AND expires>?')
@@ -229,6 +258,27 @@ if(b.action==='getHomeSession'){
 }
 const user=v.sub;
 const output=r=>({...JSON.parse(r.data),version:r.version,cloud:true,canDelete:r.owner===user});const load=async id=>{if(!validId(id))fail('帳本編號無效');const r=await db.prepare('SELECT b.* FROM books b JOIN memberships m ON m.book_id=b.id WHERE b.id=? AND m.user_id=?').bind(id,user).first();if(!r)fail('無權存取帳本',403);return r};
+if(['getItineraryShare','saveItineraryShare','revokeItineraryShare'].includes(b.action)){
+ const book=await load(b.groupId);
+ if(book.owner!==user||JSON.parse(book.data).deletedAt)fail('只有帳本建立者可以管理訪客連結',403);
+ await db.prepare(itineraryShareTable).run();
+ if(b.action==='getItineraryShare'){
+  const share=await db.prepare('SELECT token,date FROM itinerary_shares WHERE book_id=?').bind(book.id).first();
+  return reply({share:share||null});
+ }
+ if(b.action==='revokeItineraryShare'){
+  await db.prepare('DELETE FROM itinerary_shares WHERE book_id=?').bind(book.id).run();
+  return reply({ok:true});
+ }
+ const date=b.date;
+ if(typeof date!=='string'||(date!==''&&!/^\d{4}-\d{2}-\d{2}$/.test(date)))fail('請選擇有效日期');
+ await db.prepare(itineraryTable).run();
+ if(date&&!(await db.prepare('SELECT 1 FROM book_itinerary WHERE book_id=? AND date=? LIMIT 1').bind(book.id,date).first()))fail('這一天沒有行程');
+ const token=Array.from(crypto.getRandomValues(new Uint8Array(32)),byte=>byte.toString(16).padStart(2,'0')).join('');
+ const share=await db.prepare(`INSERT INTO itinerary_shares(book_id,token,date) VALUES(?,?,?)
+  ON CONFLICT(book_id) DO UPDATE SET date=excluded.date RETURNING token,date`).bind(book.id,token,date).first();
+ return reply({share});
+}
 if(['listItinerary','saveItinerary','deleteItinerary'].includes(b.action)){
  const book=await load(b.groupId);
  if(JSON.parse(book.data).deletedAt)fail('帳本已刪除',403);

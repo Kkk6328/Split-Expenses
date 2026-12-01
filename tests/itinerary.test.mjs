@@ -29,7 +29,7 @@ test('itinerary uses book membership, protects private notes and checks author r
   return Response.json({sub:init.body.get('id_token')});
  });
  async function api(user,action,fields={},status=200){
-  const req=new Request(env.APP_ORIGIN,{method:'POST',headers:{Authorization:'Bearer '+user},
+  const req=new Request(env.APP_ORIGIN,{method:'POST',headers:user?{Authorization:'Bearer '+user}:{},
    body:JSON.stringify({action,groupId:'trip',...fields})});
   const response=await worker.fetch(req,env);
   const payload=await response.json();
@@ -152,6 +152,36 @@ test('itinerary uses book membership, protects private notes and checks author r
  const {items:[ownerAfterFriend]}=await api('owner','listItinerary');
  assert.equal(ownerAfterFriend.personalNote,details.personalNote);
  assert.equal(ownerAfterFriend.canEdit,true);
- await api('owner','deleteItinerary',{id:record.id,revision:ownerAfterFriend.revision});
+ await api('owner','saveItinerary',{...record,id:'private-stop'});
+ sqlite.exec(`UPDATE books SET data='{"expenses":[{"title":"secret expense"}],"members":[{"name":"secret member"}]}' WHERE id='trip'`);
+ await api('friend','saveItineraryShare',{date:''},403);
+ await api(null,'saveItineraryShare',{date:''},401);
+ await api(null,'list',{},401);
+ await api(null,'getSharedItinerary',{token:'invalid'},404);
+ const {share}=await api('owner','saveItineraryShare',{date:'2026-12-03'});
+ const guestView=await api(null,'getSharedItinerary',{token:share.token});
+ assert.deepEqual(guestView,{items:[{
+  date:'2026-12-03',time:'14:00',endTime:'15:00',place:sharedEdit.place,
+  address:sharedEdit.address,openingHours:sharedEdit.openingHours,sharedNote:sharedEdit.sharedNote,
+  transport:transport.map(({method,duration})=>({method,duration}))
+ }]});
+ await api('friend','saveItinerary',{...sharedEdit,revision:friendEdit.sharedRevision,place:'旅伴調整'});
+ assert.equal((await api(null,'getSharedItinerary',{token:share.token})).items[0].place,'旅伴調整');
+ const allDays=await api('owner','saveItineraryShare',{date:''});
+ assert.equal(allDays.share.token,share.token);
+ const {items:guestItems}=await api(null,'getSharedItinerary',{token:share.token});
+ assert.equal(guestItems.length,2);
+ assert.equal(guestItems[0].sharedNote,null);
+ assert.equal(Object.hasOwn(guestItems[0],'personalNote'),false);
+ await api('friend','revokeItineraryShare',{},403);
+ await api('owner','revokeItineraryShare');
+ await api(null,'getSharedItinerary',{token:share.token},404);
+ const renewed=await api('owner','saveItineraryShare',{date:''});
+ assert.notEqual(renewed.share.token,share.token);
+ sqlite.exec(`UPDATE books SET data='{"deletedAt":123}' WHERE id='trip'`);
+ await api(null,'getSharedItinerary',{token:renewed.share.token},404);
+ sqlite.exec(`UPDATE books SET data='{}' WHERE id='trip'`);
+ const {items:liveItems}=await api('owner','listItinerary');
+ for(const item of liveItems)await api('owner','deleteItinerary',{id:item.id,revision:item.revision});
  assert.deepEqual(await api('friend','listItinerary'),{items:[],notesVersion:2,timeRangeVersion:1,placeDetailsVersion:1,transportVersion:1});
 });
