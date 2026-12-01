@@ -616,6 +616,34 @@ function loadItinerary(view){
   return view;
  });
 }
+async function manageItineraryShare(g,dates){
+ const {share}=await api('getItineraryShare',{groupId:g.id});
+ if(group()?.id!==g.id)return;
+ const url=share?new URL('./itinerary-guest.html#'+share.token,location.href).href:'';
+ const options=[['','全部日期'],...dates.map(date=>[date,date])];
+ if(share?.date&&!dates.includes(share.date))options.push([share.date,share.date+'（目前無行程）']);
+ modal('分享行程給訪客',
+  '<p>知道連結的人可以查看所選日期的景點、交通方式和公開備註。</p>'+
+  '<label for="guestShareDate">分享日期</label><select id="guestShareDate" name="date">'+
+  options.map(([date,label])=>`<option value="${esc(date)}"${date===(share?.date||'')?' selected':''}>${esc(label)}</option>`).join('')+
+  '</select><div id="guestShareLink">'+(url?`<label for="guestShareUrl">訪客連結</label><input id="guestShareUrl" value="${esc(url)}" readonly>
+  <button type="button" id="copyGuestShare" class="quiet">複製連結</button>
+  <button type="button" id="revokeGuestShare" class="quiet">關閉分享</button>`:'')+'</div>',
+  share?'儲存分享範圍':'建立分享連結',async form=>{
+   await api('saveItineraryShare',{groupId:g.id,date:form.get('date')});
+  },()=>manageItineraryShare(g,dates).catch(error=>toast(error.message)));
+ if(!share)return;
+ $('copyGuestShare').onclick=async()=>{
+  try{await navigator.clipboard.writeText(url);toast('已複製訪客連結')}
+  catch{$('guestShareUrl').select();toast('請複製已選取的連結')}
+ };
+ $('revokeGuestShare').onclick=()=>modal('關閉訪客分享',
+  '<p>已傳出去的行程連結將立即失效。</p>','確認關閉',async()=>{
+   await api('revokeItineraryShare',{groupId:g.id});
+   toast('訪客分享已關閉');
+  });
+}
+
 function renderItinerary(g,c){
  const account=window.WarmCloud?.user()?.uid;
  if(itineraryView?.book!==g.id||itineraryView.account!==account){
@@ -666,7 +694,8 @@ function renderItinerary(g,c){
   <label>全額票價人數 <input id="itineraryRiders" type="number" min="0" max="100" step="1" value="${esc(party.riders??g.members.length)}"></label>
   <label>搭車台數 <input id="itineraryCars" type="number" min="1" max="20" step="1" value="${esc(party.cars??1)}"></label>
  </div><p class="hint" id="itineraryPartyTotal" aria-live="polite"></p>`:'';
- c.innerHTML=notice+`<div class="itinerary-days" role="group" aria-label="行程日期">${options.join('')}</div>`+transportPicker+
+ const shareButton=g.canDelete?'<button type="button" class="quiet" id="guestShare">分享行程給訪客</button>':'';
+ c.innerHTML=notice+shareButton+`<div class="itinerary-days" role="group" aria-label="行程日期">${options.join('')}</div>`+transportPicker+
   visibleDays.map(([date,entries])=>{
    const ordered=orderedItineraryDay(entries,g.itineraryOrder?.[date]);
    const originalPrevious=new Map(entries.map((item,index)=>[item.id,entries[index-1]?.id]));
@@ -704,6 +733,7 @@ function renderItinerary(g,c){
     </article>`;
    }).join('')}</section>`;
   }).join('');
+ if(shareButton)$('guestShare').onclick=()=>manageItineraryShare(g,dates).catch(error=>toast(error.message==='未知操作'?'訪客分享尚待啟用。':error.message));
  const riders=$('itineraryRiders'),cars=$('itineraryCars');
  if(riders&&cars){
   const updateParty=()=>{
