@@ -191,9 +191,22 @@ function renderGuestPhrases(target,phrases){
  });
 }
 
+let guestPhotoObserver;
+
 function renderGuestNotes(target,notes,token){
  const categories=[...new Set(notes.map(note=>note.category))];
  guestCategories(target,[['','全部'],...categories.map(category=>[category,category])],category=>{
+  guestPhotoObserver?.disconnect();
+  const photoLoads=new Map();
+  guestPhotoObserver=typeof IntersectionObserver==='function'?new IntersectionObserver((entries,observer)=>{
+   for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    observer.unobserve(entry.target);
+    const load=photoLoads.get(entry.target);
+    photoLoads.delete(entry.target);
+    load();
+   }
+  },{rootMargin:'200px'}):null;
   const selected=notes.filter(note=>!category||note.category===category);
   if(!selected.length)return [guestElement('p','hint','目前沒有記事。')];
   return selected.map(note=>{
@@ -204,10 +217,11 @@ function renderGuestNotes(target,notes,token){
    if(note.purchaseNote)card.append(guestElement('p','book-note-purchase',note.purchaseNote));
    if(note.imageCount){
     const photos=guestElement('div','book-note-photos');
-    const load=guestElement('button','quiet','查看圖片');
-    load.type='button';
-    load.onclick=async()=>{
-     load.disabled=true;
+    const status=guestElement('span','hint','圖片載入中…');
+    photos.append(status);
+    const load=async()=>{
+     status.textContent='圖片載入中…';
+     photos.replaceChildren(status);
      try{
       const {images}=await guestRequest('getSharedNoteImages',token,{noteId:note.id});
       photos.replaceChildren(...images.map((src,index)=>{
@@ -222,11 +236,16 @@ function renderGuestNotes(target,notes,token){
       }));
       if(!images.length)photos.textContent='目前沒有可查看的圖片。';
      }catch(error){
-      load.disabled=false;
-      load.textContent='重試載入圖片';
+      const retry=guestElement('button','quiet','重試載入圖片');
+      retry.type='button';
+      retry.onclick=load;
+      photos.replaceChildren(retry);
      }
     };
-    photos.append(load);
+    if(guestPhotoObserver){
+     photoLoads.set(photos,load);
+     guestPhotoObserver.observe(photos);
+    }else load();
     card.append(photos);
    }
    return card;
@@ -248,6 +267,7 @@ async function loadGuestSections(token){
   button.type='button';
   button.setAttribute('aria-pressed',String(!render));
   button.onclick=()=>{
+   guestPhotoObserver?.disconnect();
    for(const node of buttons)node.setAttribute('aria-pressed',String(node===button));
    guestItinerary.hidden=Boolean(render);
    section.hidden=!render;
