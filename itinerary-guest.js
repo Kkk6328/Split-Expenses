@@ -130,9 +130,133 @@ async function loadGuestItinerary(){
   renderGuestItinerary(data.items);
   guestStatus.hidden=Boolean(data.items.length);
   guestStatus.textContent='這個分享範圍目前沒有行程。';
+  loadGuestSections(token).catch(()=>{});
  }catch(error){
   guestStatus.textContent=error.message||'無法載入行程，請重新整理。';
  }
+}
+
+
+function guestRequest(action,token,fields={}){
+ return fetch(window.APP_CONFIG.lineApiBase,{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action,token,...fields})
+ }).then(async response=>{
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error);
+  return data;
+ });
+}
+
+function guestCategories(target,entries,render){
+ const picker=guestElement('div','book-note-categories');
+ const content=guestElement('div');
+ function activate(selected){
+  for(const [key,node] of buttons)node.setAttribute('aria-pressed',String(key===selected));
+  content.replaceChildren(...render(selected));
+ }
+ const buttons=entries.map(([key,label])=>{
+  const node=guestElement('button','quiet',label);
+  node.type='button';
+  node.onclick=()=>activate(key);
+  picker.append(node);
+  return [key,node];
+ });
+ target.replaceChildren(picker,content);
+ activate(entries[0][0]);
+}
+
+function renderGuestPhrases(target,phrases){
+ guestCategories(target,travelPhraseGroups.map(({id,title,icon})=>[id,icon+' '+title]),category=>{
+  const group=travelPhraseGroups.find(item=>item.id===category);
+  return [...group.items,...phrases.filter(item=>item.category===category)].map(item=>{
+   const card=guestElement('article','book-note');
+   const ko=guestElement('p','',item.ko);
+   ko.lang='ko';
+   card.append(guestElement('strong','',item.zh),ko);
+   if(item.phonetic)card.append(guestElement('p','hint',item.phonetic));
+   if(window.speechSynthesis&&typeof SpeechSynthesisUtterance==='function'){
+    const play=guestElement('button','quiet','播放韓文');
+    play.type='button';
+    play.onclick=()=>{
+     speechSynthesis.cancel();
+     const speech=new SpeechSynthesisUtterance(item.ko);
+     speech.lang='ko-KR';
+     speechSynthesis.speak(speech);
+    };
+    card.append(play);
+   }
+   return card;
+  });
+ });
+}
+
+function renderGuestNotes(target,notes,token){
+ const categories=[...new Set(notes.map(note=>note.category))];
+ guestCategories(target,[['','全部'],...categories.map(category=>[category,category])],category=>{
+  const selected=notes.filter(note=>!category||note.category===category);
+  if(!selected.length)return [guestElement('p','hint','目前沒有記事。')];
+  return selected.map(note=>{
+   const card=guestElement('article','book-note'+(note.purchased?' is-purchased':''));
+   card.append(guestElement('h3','',note.title));
+   if(note.address)card.append(guestElement('p','hint',note.address));
+   if(note.text)card.append(guestElement('p','',note.text));
+   if(note.purchaseNote)card.append(guestElement('p','book-note-purchase',note.purchaseNote));
+   if(note.imageCount){
+    const photos=guestElement('div','book-note-photos');
+    const load=guestElement('button','quiet','查看圖片');
+    load.type='button';
+    load.onclick=async()=>{
+     load.disabled=true;
+     try{
+      const {images}=await guestRequest('getSharedNoteImages',token,{noteId:note.id});
+      photos.replaceChildren(...images.map((src,index)=>{
+       const link=guestElement('a');
+       link.href=src;
+       link.download='note-'+(index+1)+'.jpg';
+       const img=guestElement('img');
+       img.src=src;
+       img.alt=note.title+' · 圖片 '+(index+1);
+       link.append(img);
+       return link;
+      }));
+      if(!images.length)photos.textContent='目前沒有可查看的圖片。';
+     }catch(error){
+      load.disabled=false;
+      load.textContent='重試載入圖片';
+     }
+    };
+    photos.append(load);
+    card.append(photos);
+   }
+   return card;
+  });
+ });
+}
+
+async function loadGuestSections(token){
+ const data=await guestRequest('getGuestSections',token);
+ const tabs=document.getElementById('guestTabs');
+ const section=document.getElementById('guestSection');
+ const pages=[];
+ if(Array.isArray(data.phrases))pages.push(['常用語',()=>renderGuestPhrases(section,data.phrases)]);
+ if(Array.isArray(data.notes))pages.push(['記事',()=>renderGuestNotes(section,data.notes,token)]);
+ if(!pages.length)return;
+ pages.push(['行程',null]);
+ const buttons=pages.map(([label,render])=>{
+  const button=guestElement('button','quiet',label);
+  button.type='button';
+  button.setAttribute('aria-pressed',String(!render));
+  button.onclick=()=>{
+   for(const node of buttons)node.setAttribute('aria-pressed',String(node===button));
+   guestItinerary.hidden=Boolean(render);
+   section.hidden=!render;
+   if(render)render();
+  };
+  tabs.append(button);
+  return button;
+ });
+ tabs.hidden=false;
 }
 
 loadGuestItinerary();
