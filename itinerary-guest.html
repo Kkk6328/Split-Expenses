@@ -9,10 +9,14 @@
  <link rel="stylesheet" href="style.css">
  <script src="config.js" defer></script>
  <script src="travel-phrases.js" defer></script>
- <script src="itinerary-guest.js?v=4" defer></script>
+ <script src="itinerary-guest.js?v=5" defer></script>
  <style>
   .guest-book { width: min(100% - 32px, 940px); margin: 20px auto; }
   .guest-book [hidden] { display: none !important; }
+  #guestPhoto { width: fit-content; max-width: calc(100% - 24px); padding: 12px; }
+  #guestPhoto form { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+  #guestPhoto img { display: block; max-width: 100%; max-height: 76vh; object-fit: contain; margin: auto; }
+  .guest-book .book-note-photos button:has(img) { padding: 4px; }
   .guest-book h1 { margin: 0 0 18px; font-size: 24px; }
   .guest-book .itinerary-transport-modes { margin-bottom: 20px; }
   @media (max-width: 600px) {
@@ -29,5 +33,9 @@
   <div id="guestItinerary"></div>
   <div id="guestSection" hidden></div>
  </main>
+ <dialog id="guestPhoto" aria-label="記事圖片預覽">
+  <form method="dialog"><button class="quiet" autofocus>關閉</button></form>
+  <img alt="">
+ </dialog>
 </body>
 </html>

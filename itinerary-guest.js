@@ -191,6 +191,14 @@ function renderGuestPhrases(target,phrases){
  });
 }
 
+function showGuestPhoto(src,description){
+ const dialog=document.getElementById('guestPhoto');
+ const image=dialog.querySelector('img');
+ image.src=src;
+ image.alt=description;
+ dialog.showModal();
+}
+
 let guestPhotoObserver;
 
 function renderGuestNotes(target,notes,token){
@@ -225,14 +233,15 @@ function renderGuestNotes(target,notes,token){
      try{
       const {images}=await guestRequest('getSharedNoteImages',token,{noteId:note.id});
       photos.replaceChildren(...images.map((src,index)=>{
-       const link=guestElement('a');
-       link.href=src;
-       link.download='note-'+(index+1)+'.jpg';
+       const preview=guestElement('button','quiet');
+       preview.type='button';
+       preview.setAttribute('aria-label','查看 '+note.title+' 的圖片 '+(index+1));
+       preview.onclick=()=>showGuestPhoto(src,img.alt);
        const img=guestElement('img');
        img.src=src;
        img.alt=note.title+' · 圖片 '+(index+1);
-       link.append(img);
-       return link;
+       preview.append(img);
+       return preview;
       }));
       if(!images.length)photos.textContent='目前沒有可查看的圖片。';
      }catch(error){
