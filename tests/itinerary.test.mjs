@@ -177,6 +177,27 @@ test('itinerary uses book membership, protects private notes and checks author r
  await api('owner','revokeItineraryShare');
  await api(null,'getSharedItinerary',{token:share.token},404);
  const renewed=await api('owner','saveItineraryShare',{date:''});
+ const image='data:image/jpeg;base64,/9j/AA==';
+ sqlite.prepare('UPDATE books SET data=? WHERE id=?').run(JSON.stringify({
+  expenses:[{title:'private expense'}],members:[{name:'private member'}],
+  travelPhrases:[{category:'taxi',zh:'請停車',ko:'세워 주세요.',creatorName:'private owner'}],
+  bookNotes:[{id:'packing',category:'清單',title:'出發',text:'帶外套',images:[image],creatorName:'private owner'}]
+ }),'trip');
+ const token=renewed.share.token;
+ assert.deepEqual(await api(null,'getGuestSections',{token}),{phrases:null,notes:null});
+ await api(null,'getSharedNoteImages',{token,noteId:'packing'},404);
+ await api('friend','saveItineraryShare',{date:'',phrases:true,notes:true},403);
+ await api('owner','saveItineraryShare',{date:'',phrases:true,notes:true});
+ const {share:withTabs}=await api('owner','getItineraryShare');
+ assert.deepEqual(withTabs,{token,date:'',phrases:1,notes:1});
+ assert.deepEqual(await api(null,'getGuestSections',{token}),{
+  phrases:[{category:'taxi',zh:'請停車',ko:'세워 주세요.'}],
+  notes:[{id:'packing',category:'清單',title:'出發',text:'帶外套',imageCount:1}]
+ });
+ assert.deepEqual(await api(null,'getSharedNoteImages',{token,noteId:'packing'}),{images:[image]});
+ await api('owner','saveItineraryShare',{date:'',phrases:true,notes:false});
+ await api(null,'getSharedNoteImages',{token,noteId:'packing'},404);
+ assert.equal((await api(null,'getGuestSections',{token})).notes,null);
  assert.notEqual(renewed.share.token,share.token);
  sqlite.exec(`UPDATE books SET data='{"deletedAt":123}' WHERE id='trip'`);
  await api(null,'getSharedItinerary',{token:renewed.share.token},404);
