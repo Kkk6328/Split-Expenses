@@ -390,13 +390,13 @@ function readMapUrl(form){
 function mapUrlField(value=''){
  return field('mapUrl','地址連結（選填）',value,'url','maxlength="2048" placeholder="例如：https://naver.me/…"');
 }
-function mapAddressMarkup(address,url,place,action='',showAddress=true){
+function mapAddressMarkup(address,url,place,{showAddress=true,sameTab=false}={}){
  const [name,localName]=itineraryPlaceNames(place);
  const search=[address,localName,name].find(text=>/[가-힣]/u.test(text||''));
  const custom=safeMapUrl(url);
  const href=custom||(search?`https://map.naver.com/p/search/${encodeURIComponent(search.trim())}`:'');
  return (address&&showAddress?`<span class="itinerary-place-detail"><small>地址</small>${esc(address)}</span>`:'')+
-  (href||action?`<div class="itinerary-map-actions">${href?`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${custom?'開啟地圖 ↗':'NAVER 地圖搜尋 ↗'}</a>`:''}${action}</div>`:'');
+  (href?`<div class="itinerary-map-actions"><a href="${esc(href)}"${sameTab?'':' target="_blank" rel="noopener noreferrer"'}>${custom||sameTab?'開啟地圖 ↗':'NAVER 地圖搜尋 ↗'}</a></div>`:'');
 }
 const itineraryMapKey=item=>JSON.stringify([item.place.trim(),(item.address||'').trim()]);
 function editItineraryMap(g,item){
@@ -680,7 +680,7 @@ function renderItinerary(g,c){
     const [place,localName]=itineraryPlaceNames(item.place);
     const hasNotes=item.sharedNote||item.personalNote;
     const mapButton=editable?`<button type="button" class="quiet" data-itinerary-map="${esc(item.id)}" aria-label="設定 ${esc(place)} 的地址連結">設定連結</button>`:'';
-    const mapAddress=mapAddressMarkup(item.address,g.itineraryMapLinks?.[itineraryMapKey(item)],item.place,mapButton,false);
+    const mapAddress=mapAddressMarkup(item.address,g.itineraryMapLinks?.[itineraryMapKey(item)],item.place,{showAddress:false,sameTab:true});
     return `${itineraryLegMarkup(previous,item,previous?.id!==originalPrevious.get(item.id))}<article class="itinerary-item${item.endTime?' has-time-range':''}">
      <span class="itinerary-clock">${item.time?`<time datetime="${esc(item.date+'T'+item.time)}">${esc(item.time)}</time>`:'未定時間'}${item.endTime?`–<time datetime="${esc(item.date+'T'+item.endTime)}">${esc(item.endTime)}</time>`:''}</span>
      <strong class="itinerary-item-name">${esc(place)}</strong>
@@ -690,8 +690,9 @@ function renderItinerary(g,c){
       <button type="button" class="quiet itinerary-recommendation-button" data-itinerary-recommendations="${esc(item.id)}" aria-label="${esc(item.place)}的行程推薦${count?`（${count} 筆）`:''}">推薦${count?` ${count}`:''}</button>
       ${editable?`<button type="button" class="itinerary-edit" data-itinerary="${esc(item.id)}" aria-label="編輯 ${esc(item.place)}">編輯 ›</button>`:''}
      </div>
-     ${localName||item.address||item.openingHours||hasNotes?`<details class="itinerary-item-details">
+     ${localName||item.address||item.openingHours||hasNotes||mapButton?`<details class="itinerary-item-details">
       <summary>${hasNotes?'地點詳情與備註':'地點詳情'}</summary>
+      ${mapButton}
       ${localName?`<span class="itinerary-place-detail" lang="ko">${esc(localName)}</span>`:''}
       ${item.address?`<span class="itinerary-place-detail"><small>地址</small>${esc(item.address)}</span>`:''}
       ${item.openingHours?`<span class="itinerary-place-detail"><small>營業時間</small>${esc(item.openingHours)}</span>`:''}
