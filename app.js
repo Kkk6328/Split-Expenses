@@ -85,7 +85,9 @@ function signedBalance(amount){
  return (amount>0?'+':amount<0?'−':'')+'NT$'+briefMoney(Math.abs(amount));
 }
 function balanceRows(book,totals){
- return book.members.map(member=>{
+ const proxyNames=new Set(Object.values(book.receiptProxyPurchases||{}).flat().map(row=>row.alias));
+ const members=book.members.filter(member=>totals[member.id]!==0||!proxyNames.has(member.name)||member.lineUserId||/^U[0-9a-f]{32}$/.test(member.id));
+ return members.map(member=>{
   const total=totals[member.id];
   const label=total<0?'應付':total>0?'應收':'已平衡';
   const type=total<0?'balance-owed':total>0?'balance-due':'balance-even';
