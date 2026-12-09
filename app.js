@@ -1396,7 +1396,7 @@ document.body.classList.toggle('has-books',!!g);const picker=$('bookPicker');if(
  if(tab==='itinerary'){renderItinerary(g,c);return}
  if(tab==='expenses'){c.innerHTML=g.expenses.length?expenseDays(g.expenses).map(day=>`<section class="expense-day"><div class="day-heading"><h3>${esc(day.date)}</h3><span>${day.expenses.length} 筆 · NT$ ${money(day.total)}</span></div>${day.expenses.map(e=>`<button type="button" class="expense expense-summary shared-expense" data-expense="${esc(e.id)}" aria-label="查看費用：${esc(e.title)}"><span class="icon">${esc(e.category==='🧋'?'🥤':e.category)}</span><span class="detail"><strong>${esc(e.title)}</strong><small>${esc(name(g,e.payer))} 先付</small><span class="paid-total">NT$ ${briefMoney(e.baseCents)}</span></span><span class="amount"><small>${e.split.length} 人${e.receiptShares?' · 按商品歸屬':' · 各付'}</small>${e.receiptShares?'':(e.baseCents%e.split.length?'約 ':'')+'NT$ '+briefMoney(Math.round(e.baseCents/e.split.length))}</span></button>`).join('')}</section>`).join(''):'<div class="empty"><div class="empty-symbol">▤</div><p>尚無費用，請點「記一筆」新增。</p></div>';const drafts=g.receiptExpenseDrafts||[];
  if(drafts.length)c.insertAdjacentHTML('afterbegin','<section class="expense-day"><div class="day-heading"><h3>一般收據｜待核對</h3><span>'+drafts.length+' 筆</span></div>'+drafts.map(row=>'<details class="expense"><summary>'+esc(row.title)+' · '+esc(row.reason)+'</summary><p style="white-space:pre-wrap">'+esc(expenseReceiptText(row.text))+'</p></details>').join('')+'</section>');
- c.querySelectorAll('[data-expense]').forEach(b=>b.onclick=()=>showExpense(b.dataset.expense))}else if(tab==='members'){c.innerHTML=g.members.map(m=>`<div class="person"><span class="avatar" aria-hidden="true">${memberAvatar(m)}</span><span class="detail">${esc(m.lineName||m.name)}${m.lineName&&m.lineName!==m.name?`<small>帳本暱稱：${esc(m.name)}</small>`:''}${cfg.lineApiBase&&(m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?'<small>你</small>':cfg.lineApiBase?`<small>${m.lineUserId||/^U[0-9a-f]{32}$/.test(m.id)?'已加入':'待配對'}</small>`:''}</span></div>`).join('')+(cfg.lineApiBase?`<p class="hint">只有加入此帳本的成員可以查看與記帳。${g.canDelete?'使用上方「邀請成員」分享加入連結。':'由帳本建立者邀請新成員。'}</p>`:'<button id="addMember" class="quiet" style="margin-top:20px">＋ 加入成員</button>');if(cfg.lineApiBase){const pay=document.createElement('button');pay.textContent='設定我的收款資訊';pay.className='quiet';pay.onclick=()=>openPayment(g.id, g.members.find(m=>m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?.id);c.append(pay)}if(cfg.lineApiBase&&g.canDelete){const add=document.createElement('button');add.textContent='＋ 預設成員';add.className='quiet';add.onclick=()=>modal('預設成員',field('name','成員暱稱','','text','required maxlength="40"')+'<p class="hint">可先替此成員記帳，朋友登入 LINE 後再認領。</p>','新增成員',async f=>{await requireMemberVersion();const r=await api('addMember',{groupId:g.id,name:f.get('name')});state.groups[state.groups.findIndex(x=>x.id===g.id)]=r.group;persist();render()});c.append(add)}if(!cfg.lineApiBase){$('addMember').onclick=()=>modal('新增成員',field('name','成員暱稱','','text','required maxlength="40"'),'加入',async f=>{const n=f.get('name').trim();if(!n||g.members.some(m=>m.name===n))throw Error('請輸入不同的暱稱');const next=structuredClone(g);next.members.push({id:uid(),name:n});await commit(next)})}}else{const b=balances(g),p=plan(g);c.innerHTML=mySettlement(g,p)+'<div class="balance-board">'+balanceRows(g,b)+'</div>'+proxyPurchasePayments(g)+suggestedTransfers(g,p,c)+repaymentHistory(g,c);c.querySelectorAll('[data-balance-member]').forEach(button=>{button.onclick=()=>showBalanceDetails(button.dataset.balanceMember)});
+ c.querySelectorAll('[data-expense]').forEach(b=>b.onclick=()=>showExpense(b.dataset.expense))}else if(tab==='members'){c.innerHTML=g.members.map(m=>`<div class="person"><span class="avatar" aria-hidden="true">${memberAvatar(m)}</span><span class="detail">${esc(m.lineName||m.name)}${m.lineName&&m.lineName!==m.name?`<small>帳本暱稱：${esc(m.name)}</small>`:''}${cfg.lineApiBase&&(m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?'<small>你</small>':cfg.lineApiBase?`<small>${m.lineUserId||/^U[0-9a-f]{32}$/.test(m.id)?'已加入':'待配對'}</small>`:''}</span></div>`).join('')+(cfg.lineApiBase?`<p class="hint">只有加入此帳本的成員可以查看與記帳。${g.canDelete?'使用上方「邀請成員」分享加入連結。':'由帳本建立者邀請新成員。'}</p>`:'<button id="addMember" class="quiet" style="margin-top:20px">＋ 加入成員</button>');if(cfg.lineApiBase){const pay=document.createElement('button');pay.textContent='設定我的收款資訊';pay.className='quiet';pay.onclick=()=>openPayment(g.id, g.members.find(m=>m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?.id);c.append(pay)}if(cfg.lineApiBase&&g.canDelete){const add=document.createElement('button');add.textContent='＋ 預設成員';add.className='quiet';add.onclick=()=>modal('預設成員',field('name','成員暱稱','','text','required maxlength="40"')+'<p class="hint">可先替此成員記帳，朋友登入 LINE 後再認領。</p>','新增成員',async f=>{await requireMemberVersion();const r=await api('addMember',{groupId:g.id,name:f.get('name')});state.groups[state.groups.findIndex(x=>x.id===g.id)]=r.group;persist();render()});c.append(add)}if(!cfg.lineApiBase){$('addMember').onclick=()=>modal('新增成員',field('name','成員暱稱','','text','required maxlength="40"'),'加入',async f=>{const n=f.get('name').trim();if(!n||g.members.some(m=>m.name===n))throw Error('請輸入不同的暱稱');const next=structuredClone(g);next.members.push({id:uid(),name:n});await commit(next)})}}else{const b=balances(g),p=plan(g);c.innerHTML=mySettlement(g,p)+'<div class="balance-board">'+balanceRows(g,b)+proxyPurchasePayments(g)+'</div>'+suggestedTransfers(g,p,c)+repaymentHistory(g,c);c.querySelectorAll('[data-balance-member]').forEach(button=>{button.onclick=()=>showBalanceDetails(button.dataset.balanceMember)});c.querySelectorAll('[data-proxy-balance]').forEach(button=>{button.onclick=()=>showProxyBalance(g,button.dataset.proxyBalance)});
  c.querySelectorAll('[data-settle]').forEach(button=>{
   button.onclick=()=>{
    const transfer=p[Number(button.dataset.settle)];
@@ -1443,18 +1443,28 @@ function suggestedTransfers(g,transfers,container){
 
 function proxyPurchasePayments(book){
  const rows=Object.values(book.receiptProxyPurchases||{}).flat();
- if(!rows.length)return '';
+ const confirmed=rows.filter(row=>!row.pending);
  const names=[...new Set(rows.map(row=>row.alias))];
- const total=items=>Math.round(items.reduce((sum,item)=>sum+item.krw,0)*100/40.3);
- return '<section class="my-settlement"><h3>代買款</h3>'+names.map(alias=>{
-  const items=rows.filter(row=>row.alias===alias);
-  const confirmed=items.filter(row=>!row.pending);
-  const pending=items.filter(row=>row.pending);
-  return '<div class="person"><span class="detail">'+esc(alias)+' → '+esc(name(book,items[0].payer))+'<small>'+
-   confirmed.map(row=>esc(row.title.split('｜')[0])+' · ₩'+row.krw.toLocaleString()).join('、')+
-   (pending.length?'<br>另有店內折扣待核對 · 商品小計 ₩'+pending.reduce((sum,row)=>sum+row.krw,0).toLocaleString():'')+
-   '</small></span><strong>NT$ '+money(total(confirmed))+'</strong></div>';
- }).join('')+'</section>';
+ return names.map(alias=>{
+  const items=confirmed.filter(row=>row.alias===alias);
+  const amount=Math.round(items.reduce((sum,row)=>sum+row.krw,0)*100/40.3);
+  const payees=[...new Set(items.map(row=>name(book,row.payer)))];
+  return '<div class="balance-row balance-owed"><span class="balance-person"><span class="balance-name">'+
+   esc(alias)+'<small> · 代買'+(payees.length?'，付給 '+esc(payees.join('、')):'')+'</small></span></span>'+
+   '<button type="button" class="balance-amount" data-proxy-balance="'+esc(alias)+'" aria-label="'+esc(alias)+' 代買款，查看明細">'+
+   signedBalance(-amount)+'</button></div>';
+ }).join('');
+}
+
+function showProxyBalance(book,alias){
+ const rows=Object.entries(book.receiptProxyPurchases||{}).flatMap(([id,entries])=>entries.filter(row=>row.alias===alias).map(row=>{
+  const expense=book.expenses.find(item=>item.id===id||item.receiptSource===id);
+  const products=expense?receiptProductsForMember(expense,{name:alias}):[];
+  return '<div class="person"><span class="detail">'+esc(row.title)+
+   '<small>'+esc(row.pending?'待核對':'付給 '+name(book,row.payer))+' · ₩'+row.krw.toLocaleString('en-US')+'</small>'+
+   products.map(item=>'<small>'+esc(item.product)+'　₩'+item.amount.toLocaleString('en-US')+'</small>').join('')+'</span></div>';
+ }));
+ modal(alias+' · 代買明細',rows.join(''),'關閉',async()=>{});
 }
 
 function mySettlement(book,transfers){
