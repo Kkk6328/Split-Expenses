@@ -43,7 +43,7 @@ function modal(title,html,submit,callback,onSaved){
 }
 const field=(name,label,value='',type='text',extra='')=>`<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
 function newGroup(){let draft=null;try{draft=JSON.parse(sessionStorage.getItem('split-create-draft'))}catch{}const owner=window.WarmCloud?.user()?.uid;if(cfg.lineApiBase&&!cloud()){window.WarmCloud?.login().catch(e=>toast(e.message));return}modal('建立帳本',field('name','帳本名稱',draft&&draft.owner===owner?draft.name:'','text','required maxlength="60" placeholder="例如：首爾旅行"')+(cfg.lineApiBase?'<p class="hint">建立後自動加入你的 LINE 帳號，其他成員須透過此帳本的邀請連結加入。</p>':field('members','成員暱稱（用逗號分開）',profile?.displayName||'我','text','required maxlength="300" placeholder="喬喬、小安"'))+'<p class="hint">結算幣別：TWD 新台幣。每筆外幣費用都可以輸入自己的匯率。</p>','建立帳本',async f=>{if(cfg.lineApiBase&&!cloud())throw Object.assign(Error('請重新登入 LINE，再建立帳本。'),{code:'line-auth'});const names=cfg.lineApiBase?[(window.WarmCloud.user().displayName||'LINE 成員').slice(0,40)]:[...new Set(f.get('members').split(/[,，、]/).map(s=>s.trim()).filter(Boolean))];if(!names.length||names.length>30||names.some(n=>n.length>40))throw Error('請輸入 1～30 位成員');let g={id:uid(),name:f.get('name').trim(),members:names.map(name=>({id:cfg.lineApiBase?window.WarmCloud.user().uid:uid(),name})),expenses:[],settlements:[],created:today(),cloud:false};if(!g.name)throw Error('請填寫帳本名稱');if(cloud()){const r=await api('create',{group:g});g=r.group}state.groups.push(g);state.current=g.id;persist();render();toast('帳本已建立');try{sessionStorage.removeItem('split-create-draft')}catch{}});$('f-name').oninput=()=>{try{sessionStorage.setItem('split-create-draft',JSON.stringify({owner,name:$('f-name').value}))}catch{}}}
-function allocations(e){const total=e.baseCents,n=e.split.length,q=Math.floor(total/n),r=total%n;return e.split.map((id,i)=>({id,amount:q+(i<r?1:0)}))}
+function allocations(e){if(e.receiptShares)return e.split.map(id=>({id,amount:e.receiptShares[id]}));const total=e.baseCents,n=e.split.length,q=Math.floor(total/n),r=total%n;return e.split.map((id,i)=>({id,amount:q+(i<r?1:0)}))}
 
 function signedInMember(book){
  const userId=window.WarmCloud?.user()?.uid;
@@ -1168,10 +1168,39 @@ function importReceiptRecords(book){
   };
   const sameTrip=({date,amount,title})=>next.expenses.find(e=>e.date===date&&e.currency==='KRW'&&e.amount===amount&&e.category==='🚕'&&
    (e.title===title || (date==='2026-12-02' && ((amount===6100&&e.title==='第一天.emart到飯店') || (amount===10700&&e.title==='第一天.飯店到人生燒肉')))));
-  let notes=0,expenses=0,duplicates=0;
+  const drafts=new Map((next.receiptExpenseDrafts||[]).map(row=>[row.id,row]));
+  const receiptMember=alias=>alias==='澄希'?signedInMember(current):member(alias==='謝呼'?'呼':alias);
+  let notes=0,expenses=0,duplicates=0,posted=0;
   for(const row of data.records){
    const {id,date,title,category,text,amount}=row;
    if(!/^receipt-import-[a-f0-9-]{36}(-[0-9]+)?$/.test(id)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof title!=='string'||!title||title.length>80||!['一般收據','Uber 車資'].includes(category)||typeof text!=='string'||text.length>12000||!Number.isSafeInteger(amount))throw Error('明細格式有誤');
+   if(category==='一般收據'&&data.postGeneral===true){
+    const existing=next.expenses.find(e=>e.id===id||e.receiptSource===id);
+    if(existing){drafts.delete(id);continue;}
+    if(!row.shares||Array.isArray(row.shares)||typeof row.shares!=='object'||!Array.isArray(row.pending)||row.pending.some(reason=>typeof reason!=='string'))throw Error('收據分攤格式有誤');
+    const payer=receiptMember(row.payer);
+    const entries=Object.entries(row.shares).filter(([,value])=>value!==0);
+    const missing=entries.filter(([alias])=>!receiptMember(alias)).map(([alias])=>alias);
+    const reasons=[...row.pending];
+    if(!payer&&!reasons.length)reasons.push('付款人待配對');
+    if(missing.length)reasons.push('成員未配對：'+missing.join('、'));
+    if(entries.some(([,value])=>!Number.isSafeInteger(value)||value<0)||entries.reduce((n,[,v])=>n+v,0)!==amount||amount<=0)reasons.push('分攤金額待核對');
+    const legacy=next.expenses.find(e=>row.store==='Sinsoldon 新松豚'&&e.title==='第一天.人生燒肉'&&e.date===date&&e.currency==='KRW'&&e.amount===amount&&e.payer===payer?.id);
+    if(legacy){
+     legacy.receiptSource=id;legacy.receiptDetail=text;drafts.delete(id);posted++;continue;
+    }
+    if(reasons.length){drafts.set(id,{id,date,title,amount,text,reason:[...new Set(reasons)].join('、')});continue;}
+    const rate=1/40.3,receiptShares={};
+    let cumulative=0,previous=0;
+    for(const [alias,value] of entries){
+     cumulative+=value;
+     const cents=Math.round(cumulative*rate*100),id=receiptMember(alias).id;
+     receiptShares[id]=(receiptShares[id]||0)+cents-previous;
+     previous=cents;
+    }
+    next.expenses.push({id,title,amount,currency:'KRW',rate,baseCents:previous,split:Object.keys(receiptShares),receiptShares,receiptDetail:text,payer:payer.id,date,category:'🧾',created:Date.now()});
+    drafts.delete(id);posted++;continue;
+   }
    if(!noteIds.has(id)){
     next.bookNotes.push({id,category,title,text});
     noteIds.add(id);notes++;
@@ -1184,6 +1213,12 @@ function importReceiptRecords(book){
    if(row.payer!=='澄希'||!payer||payer.id!==signedInMember(current)?.id||split?.length!==3||!Array.isArray(row.split)||JSON.stringify([...row.split].sort())!==JSON.stringify(['澄希','媽','阿姨'].sort())||!split.includes(payer.id)||!member('媽')||!member('阿姨')||!split.includes(member('媽').id)||!split.includes(member('阿姨').id)||!Number.isFinite(reference.rate)||reference.rate<=0||amount<=0)continue;
    next.expenses.push({id,title,amount,currency:'KRW',rate:reference.rate,baseCents:Math.round(amount*reference.rate*100),split:[...split],payer:payer.id,date,category:'🚕',created:Date.now()});
    expenses++;
+  }
+  if(data.postGeneral===true){
+   next.receiptExpenseDrafts=[...drafts.values()];
+   await commit(next,{separateNoteImages:true});
+   toast('一般收據 '+posted+' 筆入帳，'+drafts.size+' 筆待核對');
+   return;
   }
   if(notes||expenses)await commit(next,{separateNoteImages:true});
   toast('匯入 '+notes+' 則明細、'+expenses+' 筆 Uber 費用，略過 '+duplicates+' 筆重複費用');
@@ -1289,7 +1324,7 @@ document.body.classList.toggle('has-books',!!g);const picker=$('bookPicker');if(
   importButton.textContent='匯入收據與車資';
   $('addBookNote').after(importButton);
  }
- importButton.hidden=tab!=='notes';
+ importButton.hidden=tab!=='notes'&&tab!=='expenses';
  importButton.onclick=()=>importReceiptRecords(g);
  $('viewHint').textContent={phrases:'中韓對照 · 點句子放大給對方看',notes:'依分類查看文字與圖片',itinerary:'依日期查看行程',expenses:'費用紀錄與換算明細',
   balances:'成員餘額 · 點金額查看計算明細',members:'管理帳本的分攤成員'}[tab];
@@ -1297,7 +1332,9 @@ document.body.classList.toggle('has-books',!!g);const picker=$('bookPicker');if(
  if(tab==='phrases'){renderTravelPhrases(c);return}
  if(tab==='notes'){renderBookNotes(g,c);return}
  if(tab==='itinerary'){renderItinerary(g,c);return}
- if(tab==='expenses'){c.innerHTML=g.expenses.length?expenseDays(g.expenses).map(day=>`<section class="expense-day"><div class="day-heading"><h3>${esc(day.date)}</h3><span>${day.expenses.length} 筆 · NT$ ${money(day.total)}</span></div>${day.expenses.map(e=>`<button type="button" class="expense expense-summary shared-expense" data-expense="${esc(e.id)}" aria-label="查看費用：${esc(e.title)}"><span class="icon">${esc(e.category==='🧋'?'🥤':e.category)}</span><span class="detail"><strong>${esc(e.title)}</strong><small>${esc(name(g,e.payer))} 先付</small><span class="paid-total">NT$ ${briefMoney(e.baseCents)}</span></span><span class="amount"><small>${e.split.length} 人 · 各付</small>${e.baseCents%e.split.length?'約 ':''}NT$ ${briefMoney(Math.round(e.baseCents/e.split.length))}</span></button>`).join('')}</section>`).join(''):'<div class="empty"><div class="empty-symbol">▤</div><p>尚無費用，請點「記一筆」新增。</p></div>';c.querySelectorAll('[data-expense]').forEach(b=>b.onclick=()=>showExpense(b.dataset.expense))}else if(tab==='members'){c.innerHTML=g.members.map(m=>`<div class="person"><span class="avatar" aria-hidden="true">${memberAvatar(m)}</span><span class="detail">${esc(m.lineName||m.name)}${m.lineName&&m.lineName!==m.name?`<small>帳本暱稱：${esc(m.name)}</small>`:''}${cfg.lineApiBase&&(m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?'<small>你</small>':cfg.lineApiBase?`<small>${m.lineUserId||/^U[0-9a-f]{32}$/.test(m.id)?'已加入':'待配對'}</small>`:''}</span></div>`).join('')+(cfg.lineApiBase?`<p class="hint">只有加入此帳本的成員可以查看與記帳。${g.canDelete?'使用上方「邀請成員」分享加入連結。':'由帳本建立者邀請新成員。'}</p>`:'<button id="addMember" class="quiet" style="margin-top:20px">＋ 加入成員</button>');if(cfg.lineApiBase){const pay=document.createElement('button');pay.textContent='設定我的收款資訊';pay.className='quiet';pay.onclick=()=>openPayment(g.id, g.members.find(m=>m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?.id);c.append(pay)}if(cfg.lineApiBase&&g.canDelete){const add=document.createElement('button');add.textContent='＋ 預設成員';add.className='quiet';add.onclick=()=>modal('預設成員',field('name','成員暱稱','','text','required maxlength="40"')+'<p class="hint">可先替此成員記帳，朋友登入 LINE 後再認領。</p>','新增成員',async f=>{await requireMemberVersion();const r=await api('addMember',{groupId:g.id,name:f.get('name')});state.groups[state.groups.findIndex(x=>x.id===g.id)]=r.group;persist();render()});c.append(add)}if(!cfg.lineApiBase){$('addMember').onclick=()=>modal('新增成員',field('name','成員暱稱','','text','required maxlength="40"'),'加入',async f=>{const n=f.get('name').trim();if(!n||g.members.some(m=>m.name===n))throw Error('請輸入不同的暱稱');const next=structuredClone(g);next.members.push({id:uid(),name:n});await commit(next)})}}else{const b=balances(g),p=plan(g);c.innerHTML=mySettlement(g,p)+'<div class="balance-board">'+balanceRows(g,b)+'</div>'+suggestedTransfers(g,p,c)+repaymentHistory(g,c);c.querySelectorAll('[data-balance-member]').forEach(button=>{button.onclick=()=>showBalanceDetails(button.dataset.balanceMember)});
+ if(tab==='expenses'){c.innerHTML=g.expenses.length?expenseDays(g.expenses).map(day=>`<section class="expense-day"><div class="day-heading"><h3>${esc(day.date)}</h3><span>${day.expenses.length} 筆 · NT$ ${money(day.total)}</span></div>${day.expenses.map(e=>`<button type="button" class="expense expense-summary shared-expense" data-expense="${esc(e.id)}" aria-label="查看費用：${esc(e.title)}"><span class="icon">${esc(e.category==='🧋'?'🥤':e.category)}</span><span class="detail"><strong>${esc(e.title)}</strong><small>${esc(name(g,e.payer))} 先付</small><span class="paid-total">NT$ ${briefMoney(e.baseCents)}</span></span><span class="amount"><small>${e.split.length} 人${e.receiptShares?' · 按商品歸屬':' · 各付'}</small>${e.receiptShares?'':(e.baseCents%e.split.length?'約 ':'')+'NT$ '+briefMoney(Math.round(e.baseCents/e.split.length))}</span></button>`).join('')}</section>`).join(''):'<div class="empty"><div class="empty-symbol">▤</div><p>尚無費用，請點「記一筆」新增。</p></div>';const drafts=g.receiptExpenseDrafts||[];
+ if(drafts.length)c.insertAdjacentHTML('afterbegin','<section class="expense-day"><div class="day-heading"><h3>一般收據｜待核對</h3><span>'+drafts.length+' 筆</span></div>'+drafts.map(row=>'<details class="expense"><summary>'+esc(row.title)+' · '+esc(row.reason)+'</summary><p style="white-space:pre-wrap">'+esc(row.text)+'</p></details>').join('')+'</section>');
+ c.querySelectorAll('[data-expense]').forEach(b=>b.onclick=()=>showExpense(b.dataset.expense))}else if(tab==='members'){c.innerHTML=g.members.map(m=>`<div class="person"><span class="avatar" aria-hidden="true">${memberAvatar(m)}</span><span class="detail">${esc(m.lineName||m.name)}${m.lineName&&m.lineName!==m.name?`<small>帳本暱稱：${esc(m.name)}</small>`:''}${cfg.lineApiBase&&(m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?'<small>你</small>':cfg.lineApiBase?`<small>${m.lineUserId||/^U[0-9a-f]{32}$/.test(m.id)?'已加入':'待配對'}</small>`:''}</span></div>`).join('')+(cfg.lineApiBase?`<p class="hint">只有加入此帳本的成員可以查看與記帳。${g.canDelete?'使用上方「邀請成員」分享加入連結。':'由帳本建立者邀請新成員。'}</p>`:'<button id="addMember" class="quiet" style="margin-top:20px">＋ 加入成員</button>');if(cfg.lineApiBase){const pay=document.createElement('button');pay.textContent='設定我的收款資訊';pay.className='quiet';pay.onclick=()=>openPayment(g.id, g.members.find(m=>m.id===window.WarmCloud?.user()?.uid||m.lineUserId===window.WarmCloud?.user()?.uid)?.id);c.append(pay)}if(cfg.lineApiBase&&g.canDelete){const add=document.createElement('button');add.textContent='＋ 預設成員';add.className='quiet';add.onclick=()=>modal('預設成員',field('name','成員暱稱','','text','required maxlength="40"')+'<p class="hint">可先替此成員記帳，朋友登入 LINE 後再認領。</p>','新增成員',async f=>{await requireMemberVersion();const r=await api('addMember',{groupId:g.id,name:f.get('name')});state.groups[state.groups.findIndex(x=>x.id===g.id)]=r.group;persist();render()});c.append(add)}if(!cfg.lineApiBase){$('addMember').onclick=()=>modal('新增成員',field('name','成員暱稱','','text','required maxlength="40"'),'加入',async f=>{const n=f.get('name').trim();if(!n||g.members.some(m=>m.name===n))throw Error('請輸入不同的暱稱');const next=structuredClone(g);next.members.push({id:uid(),name:n});await commit(next)})}}else{const b=balances(g),p=plan(g);c.innerHTML=mySettlement(g,p)+'<div class="balance-board">'+balanceRows(g,b)+'</div>'+suggestedTransfers(g,p,c)+repaymentHistory(g,c);c.querySelectorAll('[data-balance-member]').forEach(button=>{button.onclick=()=>showBalanceDetails(button.dataset.balanceMember)});
  c.querySelectorAll('[data-settle]').forEach(button=>{
   button.onclick=()=>{
    const transfer=p[Number(button.dataset.settle)];
@@ -1387,6 +1424,12 @@ const displayExpenseRate=(currency,rate)=>currency==='KRW'&&rate>0?Number((1/rat
 const storedExpenseRate=(currency,value)=>currency==='TWD'?1:currency==='KRW'?1/Number(value):Number(value);
 async function editExpense(id,draft={}){const g=group(),e=g.expenses.find(e=>e.id===id);const draftId=e?.id||uid();let images=[],imageRevision='',photoAvailable=true,readImages=null,expenseSaved=false;if(e&&cfg.lineApiBase){try{await requireMedia();const data=await api('getExpenseImages',{groupId:g.id,expenseId:e.id});images=data.images;imageRevision=data.revision}catch(error){photoAvailable=false;toast('圖片暫時無法載入，可先編輯費用：'+error.message)}}if(group()?.id!==g.id)return;const initialImages=JSON.stringify(images);const opt=(v,label)=>`<option value="${v}" ${(e?.currency||draft.currency)===v?'selected':''}>${label}</option>`;modal(e?'編輯這筆費用':'新增費用',field('title','花費名稱',e?.title||draft.title||'','text','required maxlength="80" placeholder="例如：安國的午餐"')+'<div class="row"><div>'+field('amount','原幣金額',e?.amount||'','number','required min="0.01" max="1000000000" step="0.01"')+'</div><div><label for="currency">幣別</label><select id="currency" name="currency">'+[['TWD','TWD 新台幣'],['KRW','KRW 韓元'],['JPY','JPY 日圓'],['USD','USD 美元'],['EUR','EUR 歐元'],['CNY','CNY 人民幣'],['HKD','HKD 港幣'],['THB','THB 泰銖']].map(a=>opt(...a)).join('')+'</select></div></div>'+field('rate',(e?.currency||draft.currency)==='KRW'?koreanRateLabel:foreignRateLabel,displayExpenseRate(e?.currency||draft.currency,e?.rate??(draft.currency?'':1)),'number','required min="0.000001" max="1000000" step="any"')+'<p class="hint" id="conversion"></p><div class="row date-category-row"><div>'+field('date','消費日期',e?.date||draft.date||today(),'date','required')+'</div><div><label for="category">分類</label><select id="category" name="category">'+[["🍴","餐飲"],["🍳","早餐"],["🍜","麵食"],["🍚","正餐"],["🍖","烤肉"],["🍣","日式料理"],["🍕","速食"],["☕","咖啡"],["🥤","飲料"],["🍰","甜點"],["🍦","冰品"],["🍺","酒水"],["🏠","住宿"],["🏨","飯店"],["🚕","計程車"],["🚇","地鐵"],["🚌","公車"],["🚆","火車"],["✈️","機票"],["🚗","租車"],["⛽","加油"],["🅿️","停車"],["🛍","購物"],["🛒","超市"],["👕","衣服"],["👟","鞋子"],["💄","美妝"],["🎁","伴手禮"],["🎟","門票"],["🎢","遊樂園"],["🎬","電影"],["🎤","唱歌"],["🎮","遊戲"],["🏛️","展覽"],["💆","按摩"],["💊","藥品"],["🏥","醫療"],["📱","網路／SIM 卡"],["🧺","洗衣"],["🧾","其他"]].map(([v,label])=>`<option value="${v}" ${(e?.category==='🧋'?'🥤':e?.category)===v?'selected':''}>${v} ${label}</option>`).join('')+'</select></div></div><label for="payer">誰先付款？</label><select id="payer" name="payer">'+g.members.map(m=>`<option value="${m.id}" ${e?.payer===m.id?'selected':''}>${esc(m.name)}</option>`).join('')+'</select><label>分給誰？（平均分攤）</label>'+g.members.map(m=>`<label class="check"><input type="checkbox" name="split" value="${m.id}" ${!e||e.split.includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')+'<h3 class="expense-photo-heading">收據／照片（選填）</h3>'+(photoAvailable?'<div id="photoEditor"></div>':'<p class="hint">圖片暫時無法載入，原有圖片會保留。請稍後重試。</p>')+(e?'<p><button type="button" id="removeExpense" class="quiet">刪除這筆費用</button></p>':''),'儲存這筆費用',async f=>{const currency=f.get('currency'),amount=Number(f.get('amount')),rate=e?.currency===currency&&Number(f.get('rate'))===displayExpenseRate(currency,e.rate)?e.rate:storedExpenseRate(currency,f.get('rate')),split=f.getAll('split'),baseCents=Math.round(amount*rate*100);if(!split.length)throw Error('請至少選擇一位分攤成員');if(!Number.isSafeInteger(baseCents)||baseCents<1||!Number.isFinite(rate)||rate<=0)throw Error('請確認金額與匯率');const title=f.get('title').trim();if(!title)throw Error('請填寫花費名稱');const expense={id:draftId,title,amount,currency,rate,baseCents,split,payer:f.get('payer'),date:f.get('date'),category:f.get('category'),created:e?.created||Date.now()};const selectedImages=readImages?await readImages():images,imagesChanged=photoAvailable&&JSON.stringify(selectedImages)!==initialImages;if(imagesChanged)await requireMedia();const latest=state.groups.find(x=>x.id===g.id);if(!latest||latest.deletedAt)throw Error('帳本已變更，請重新開啟');const next=structuredClone(latest),index=next.expenses.findIndex(x=>x.id===draftId);if(e&&index<0)throw Error('這筆費用已被刪除，請重新同步');if(index>=0){
  const prior=next.expenses[index];
+ if(prior.receiptDetail)expense.receiptDetail=prior.receiptDetail;
+ if(prior.receiptSource)expense.receiptSource=prior.receiptSource;
+ if(prior.receiptShares){
+  if(prior.baseCents!==expense.baseCents||prior.payer!==expense.payer||prior.split.length!==expense.split.length||prior.split.some(id=>!expense.split.includes(id)))throw Error('此費用按收據商品歸屬拆分，請保留原分攤金額與成員');
+  expense.receiptShares=prior.receiptShares;
+ }
  if(next.settlements.some(s=>paymentApplications(s).some(part=>part.expenseId===draftId))){
   const priorShares=new Map(allocations(prior).map(a=>[a.id,a.amount]));
   const nextShares=allocations(expense);
@@ -1596,7 +1639,7 @@ function undoRepayment(book,paymentId){
    await commit(next);
   });
 }
-function showExpense(id){const g=group(),e=g?.expenses.find(x=>x.id===id);if(!e)return;modal(e.title,`<div class="expense-info"><p>消費日期：${esc(e.date)}</p><p>付款人：${esc(name(g,e.payer))}</p><p>原幣金額：${esc(e.currency)} ${esc(e.amount)}</p><p>匯率：<span class="exchange-ratio">${e.currency==='KRW'?`NT$1 = ₩${esc(displayExpenseRate(e.currency,e.rate))}`:`1 ${esc(e.currency)} = ${esc(e.rate)} TWD`}</span></p><p><strong>總額：NT$ ${money(e.baseCents)}</strong></p><h3>收據／照片</h3><div id="expensePhotoPreview" class="expense-photo-preview"><p class="hint">圖片載入中…</p></div><h3>分攤明細</h3><p class="hint">可分次記錄付款，或關聯同一付款人已記錄的還款。</p>${allocations(e).map(a=>expenseShareRow(g,e,a)).join('')}<div class="expense-detail-actions single-action"><button type="button" class="quiet" id="detailEdit">編輯費用</button></div></div>`,'關閉',async()=>{});loadExpensePhotos(g.id,id,$('expensePhotoPreview'));$('detailEdit').onclick=()=>editExpense(id);$('fields').querySelectorAll('[data-pay-share]').forEach(button=>{button.onclick=()=>confirmSharePayment(g,e,button.dataset.payShare)})}
+function showExpense(id){const g=group(),e=g?.expenses.find(x=>x.id===id);if(!e)return;modal(e.title,`<div class="expense-info"><p>消費日期：${esc(e.date)}</p><p>付款人：${esc(name(g,e.payer))}</p><p>原幣金額：${esc(e.currency)} ${esc(e.amount)}</p><p>匯率：<span class="exchange-ratio">${e.currency==='KRW'?`NT$1 = ₩${esc(displayExpenseRate(e.currency,e.rate))}`:`1 ${esc(e.currency)} = ${esc(e.rate)} TWD`}</span></p><p><strong>總額：NT$ ${money(e.baseCents)}</strong></p>${e.receiptDetail?'<h3>收據明細</h3><p style="white-space:pre-wrap">'+esc(e.receiptDetail)+'</p>':''}<h3>收據／照片</h3><div id="expensePhotoPreview" class="expense-photo-preview"><p class="hint">圖片載入中…</p></div><h3>分攤明細</h3><p class="hint">可分次記錄付款，或關聯同一付款人已記錄的還款。</p>${allocations(e).map(a=>expenseShareRow(g,e,a)).join('')}<div class="expense-detail-actions single-action"><button type="button" class="quiet" id="detailEdit">編輯費用</button></div></div>`,'關閉',async()=>{});loadExpensePhotos(g.id,id,$('expensePhotoPreview'));$('detailEdit').onclick=()=>editExpense(id);$('fields').querySelectorAll('[data-pay-share]').forEach(button=>{button.onclick=()=>confirmSharePayment(g,e,button.dataset.payShare)})}
 
 function briefMoney(cents){return new Intl.NumberFormat('zh-TW',{minimumFractionDigits:0,maximumFractionDigits:2}).format(cents/100)}
 
