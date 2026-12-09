@@ -1193,11 +1193,6 @@ function importReceiptRecords(book){
   if(refreshing){
    if(!Array.isArray(data.dismissDrafts)||data.dismissDrafts.some(id=>typeof id!=='string'))throw Error('待核對清單格式有誤');
    for(const id of data.dismissDrafts)drafts.delete(id);
-   const placeholder=next.members.find(m=>m.name==='汎顓'&&!m.lineUserId&&!/^U[0-9a-f]{32}$/.test(m.id));
-   if(placeholder&&!next.expenses.some(e=>e.payer===placeholder.id||e.split.includes(placeholder.id))&&
-      !next.settlements.some(payment=>payment.from===placeholder.id||payment.to===placeholder.id)){
-    next.members=next.members.filter(m=>m.id!==placeholder.id);
-   }
   }
   const receiptMember=alias=>alias==='澄希'?signedInMember(current):member(alias==='謝呼'?'呼':alias);
   let notes=0,expenses=0,duplicates=0,posted=0;
