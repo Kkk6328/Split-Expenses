@@ -1166,7 +1166,8 @@ function importReceiptRecords(book){
    const matches=current.members.filter(m=>m.name===alias || m.nickname===alias || m.alias===alias);
    return matches.length===1?matches[0]:undefined;
   };
-  const sameTrip=({date,amount})=>next.expenses.find(e=>e.date===date&&e.currency==='KRW'&&e.amount===amount&&e.category==='🚕');
+  const sameTrip=({date,amount,title})=>next.expenses.find(e=>e.date===date&&e.currency==='KRW'&&e.amount===amount&&e.category==='🚕'&&
+   (e.title===title || (date==='2026-12-02' && ((amount===6100&&e.title==='第一天.emart到飯店') || (amount===10700&&e.title==='第一天.飯店到人生燒肉')))));
   let notes=0,expenses=0,duplicates=0;
   for(const row of data.records){
    const {id,date,title,category,text,amount}=row;
