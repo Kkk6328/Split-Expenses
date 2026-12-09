@@ -53,6 +53,24 @@ function personalExpenseTotal(book,memberId){
  return book.expenses.reduce((sum,expense)=>sum+(allocations(expense).find(share=>share.id===memberId)?.amount??0),0);
 }
 
+function receiptProductsForMember(expense,member){
+ if(!expense.receiptDetail||!member)return [];
+ const aliases=new Set([member.name,member.nickname,member.alias,member.lineName].filter(Boolean));
+ if(aliases.has('呼'))aliases.add('謝呼');
+ if(member.id===expense.payer)aliases.add('澄希');
+ return expenseReceiptText(expense.receiptDetail).split(/\r?\n/).flatMap(line=>{
+  const [product,price,assignment]=line.split(/[｜|]/).map(part=>part.trim());
+  const match=price?.match(/^₩\s*([−-]?[\d,]+)(?:\s*（原 [^）]+）)?$/);
+  if(!product||!match||!assignment)return [];
+  const owners=assignment.split('、').map(owner=>owner.trim());
+  const position=owners.findIndex(owner=>aliases.has(owner));
+  const amount=Number(match[1].replaceAll(',','').replace('−','-'));
+  if(position<0||!Number.isSafeInteger(amount)||amount===0)return [];
+  const share=Math.floor(Math.abs(amount)/owners.length)+(position<Math.abs(amount)%owners.length?1:0);
+  return [{product,amount:Math.sign(amount)*share}];
+ });
+}
+
 function balanceItems(book){
  const items=new Map(book.members.map(member=>[member.id,[]]));
  const titles=new Map(book.expenses.map(expense=>[expense.id,expense.title]));
@@ -61,7 +79,7 @@ function balanceItems(book){
   const own=shares.find(share=>share.id===expense.payer)?.amount||0;
   items.get(expense.payer).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'代墊總額扣除自己的分攤',amount:expense.baseCents-own});
   for(const share of shares){
-   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount,shareCents:share.amount,currency:expense.currency,rate:expense.rate});
+   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount,shareCents:share.amount,currency:expense.currency,rate:expense.rate,products:receiptProductsForMember(expense,book.members.find(member=>member.id===share.id))});
   }
  }
 
@@ -121,7 +139,7 @@ function balanceDetailSection(title,items,emptyMessage='目前沒有紀錄'){
  const dates=[...byDate].sort(([a],[b])=>b.localeCompare(a)).map(([date,day])=>`
   <details class="repayment-group">
    <summary><span class="repayment-label">${esc(date||'未記錄日期')}</span><small>${day.items.length} 筆 · ${signedBalance(day.total)}</small></summary>
-   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small></span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
+   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${(item.products||[]).map(({product,amount})=>`<small>${esc(product)}　₩${amount.toLocaleString('en-US')}</small>`).join('')}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
   </details>`).join('');
  return `<section class="repayment-history balance-date-section">
   <h3 class="repayment-section-title"><span class="repayment-label">${title}</span><small>${signedBalance(total)}</small></h3>
