@@ -1152,6 +1152,42 @@ async function saveBookNote(g,previous,nextNote,{moveFirst=false}={}){
   renderBookNotes(updated,$('content'));
  }
 }
+function importReceiptRecords(book){
+ modal('匯入收據與車資', '<label for="receiptImportFile">收據明細檔</label><input id="receiptImportFile" name="receiptFile" type="file" accept=".json,application/json" required>', '匯入明細', async form=>{
+  const file=form.get('receiptFile');
+  if(!file.size||file.size>300000)throw Error('請選取收據明細檔');
+  const data=JSON.parse(await file.text()),current=group();
+  if(current?.id!==book.id||data.book!==current.name)throw Error('這份資料與目前帳本不符');
+  if(!Array.isArray(data.records)||data.records.length>500)throw Error('明細格式有誤');
+  const next=structuredClone(current);
+  next.bookNotes ||= [];
+  const noteIds=new Set(next.bookNotes.map(n=>n.id));
+  const member=alias=>{
+   const matches=current.members.filter(m=>m.name===alias || m.nickname===alias || m.alias===alias);
+   return matches.length===1?matches[0]:undefined;
+  };
+  const sameTrip=({date,amount})=>next.expenses.find(e=>e.date===date&&e.currency==='KRW'&&e.amount===amount&&e.category==='🚕');
+  let notes=0,expenses=0,duplicates=0;
+  for(const row of data.records){
+   const {id,date,title,category,text,amount}=row;
+   if(!/^receipt-import-[a-f0-9-]{36}(-[0-9]+)?$/.test(id)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||typeof title!=='string'||!title||title.length>80||!['一般收據','Uber 車資'].includes(category)||typeof text!=='string'||text.length>12000||!Number.isSafeInteger(amount))throw Error('明細格式有誤');
+   if(!noteIds.has(id)){
+    next.bookNotes.push({id,category,title,text});
+    noteIds.add(id);notes++;
+   }
+   if(category!=='Uber 車資'||next.expenses.some(e=>e.id===id))continue;
+   if(sameTrip(row)){duplicates++;continue;}
+   const reference=current.expenses.find(e=>e.date==='2026-12-02'&&e.amount===6100&&e.currency==='KRW'&&e.category==='🚕');
+   const payer=reference&&current.members.find(m=>m.id===reference.payer);
+   const split=reference?.split;
+   if(row.payer!=='澄希'||!payer||payer.id!==signedInMember(current)?.id||split?.length!==3||!Array.isArray(row.split)||JSON.stringify([...row.split].sort())!==JSON.stringify(['澄希','媽','阿姨'].sort())||!split.includes(payer.id)||!member('媽')||!member('阿姨')||!split.includes(member('媽').id)||!split.includes(member('阿姨').id)||!Number.isFinite(reference.rate)||reference.rate<=0||amount<=0)continue;
+   next.expenses.push({id,title,amount,currency:'KRW',rate:reference.rate,baseCents:Math.round(amount*reference.rate*100),split:[...split],payer:payer.id,date,category:'🚕',created:Date.now()});
+   expenses++;
+  }
+  if(notes||expenses)await commit(next,{separateNoteImages:true});
+  toast('匯入 '+notes+' 則明細、'+expenses+' 筆 Uber 費用，略過 '+duplicates+' 筆重複費用');
+ });
+}
 function editBookNote(g,note,images=noteImages(note)){
  const notes=g.bookNotes||[];
  const categories=[...new Set(notes.map(entry=>entry.category))];
@@ -1244,6 +1280,16 @@ document.body.classList.toggle('has-books',!!g);const picker=$('bookPicker');if(
  $('addItinerary').hidden=tab!=='itinerary';
  $('addBookNote').hidden=tab!=='notes';
  $('addBookNote').onclick=()=>editBookNote(g);
+ let importButton=$('importReceiptRecords');
+ if(!importButton){
+  importButton=document.createElement('button');
+  importButton.id='importReceiptRecords';
+  importButton.type='button';
+  importButton.textContent='匯入收據與車資';
+  $('addBookNote').after(importButton);
+ }
+ importButton.hidden=tab!=='notes';
+ importButton.onclick=()=>importReceiptRecords(g);
  $('viewHint').textContent={phrases:'中韓對照 · 點句子放大給對方看',notes:'依分類查看文字與圖片',itinerary:'依日期查看行程',expenses:'費用紀錄與換算明細',
   balances:'成員餘額 · 點金額查看計算明細',members:'管理帳本的分攤成員'}[tab];
  const c=$('content');
