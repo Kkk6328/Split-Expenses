@@ -1152,8 +1152,23 @@ async function saveBookNote(g,previous,nextNote,{moveFirst=false}={}){
   renderBookNotes(updated,$('content'));
  }
 }
+const receiptOrderDiscount = /^\s*(?:即時退稅|全單折價券)\s*[｜|]\s*₩\s*[-−]([\d,]+)(?=\s*[｜|]|\s*$)/;
 function expenseReceiptText(text){
- return text.split(/\r?\n/).filter(line=>!/^\s*即時退稅\s*[｜|]/.test(line)).join('\n');
+ return text.split(/\r?\n/).filter(line=>!/^\s*(?:即時退稅|全單折價券)\s*[｜|]/.test(line)).join('\n');
+}
+function receiptProductAllocations(expense){
+ const shares=allocations(expense);
+ if(!expense.receiptShares||expense.currency!=='KRW')return shares;
+ const discount=(expense.receiptDetail||'').split(/\r?\n/).reduce((sum,line)=>{
+  const match=line.match(receiptOrderDiscount);
+  return sum+(match?Number(match[1].replaceAll(',','')):0);
+ },0);
+ if(!discount)return shares;
+ const grossCents=Math.round((expense.amount+discount)*expense.rate*100);
+ const payerShare=shares.find(share=>share.id===expense.payer);
+ const payerAmount=grossCents-shares.reduce((sum,share)=>sum+(share.id===expense.payer?0:share.amount),0);
+ if(payerShare)return shares.map(share=>share===payerShare?{...share,amount:payerAmount}:share);
+ return [...shares,{id:expense.payer,amount:payerAmount}];
 }
 function importReceiptRecords(book){
  modal('匯入收據與車資', '<label for="receiptImportFile">收據明細檔</label><input id="receiptImportFile" name="receiptFile" type="file" accept=".json,application/json" required>', '匯入明細', async form=>{
@@ -1642,7 +1657,7 @@ function undoRepayment(book,paymentId){
    await commit(next);
   });
 }
-function showExpense(id){const g=group(),e=g?.expenses.find(x=>x.id===id);if(!e)return;modal(e.title,`<div class="expense-info"><p>消費日期：${esc(e.date)}</p><p>付款人：${esc(name(g,e.payer))}</p><p>原幣金額：${esc(e.currency)} ${esc(e.amount)}</p><p>匯率：<span class="exchange-ratio">${e.currency==='KRW'?`NT$1 = ₩${esc(displayExpenseRate(e.currency,e.rate))}`:`1 ${esc(e.currency)} = ${esc(e.rate)} TWD`}</span></p><p><strong>總額：NT$ ${money(e.baseCents)}</strong></p>${e.receiptDetail?'<h3>收據明細</h3><p style="white-space:pre-wrap">'+esc(expenseReceiptText(e.receiptDetail))+'</p>':''}<h3>收據／照片</h3><div id="expensePhotoPreview" class="expense-photo-preview"><p class="hint">圖片載入中…</p></div><h3>分攤明細</h3><p class="hint">可分次記錄付款，或關聯同一付款人已記錄的還款。</p>${allocations(e).map(a=>expenseShareRow(g,e,a)).join('')}<div class="expense-detail-actions single-action"><button type="button" class="quiet" id="detailEdit">編輯費用</button></div></div>`,'關閉',async()=>{});loadExpensePhotos(g.id,id,$('expensePhotoPreview'));$('detailEdit').onclick=()=>editExpense(id);$('fields').querySelectorAll('[data-pay-share]').forEach(button=>{button.onclick=()=>confirmSharePayment(g,e,button.dataset.payShare)})}
+function showExpense(id){const g=group(),e=g?.expenses.find(x=>x.id===id);if(!e)return;modal(e.title,`<div class="expense-info"><p>消費日期：${esc(e.date)}</p><p>付款人：${esc(name(g,e.payer))}</p><p>原幣金額：${esc(e.currency)} ${esc(e.amount)}</p><p>匯率：<span class="exchange-ratio">${e.currency==='KRW'?`NT$1 = ₩${esc(displayExpenseRate(e.currency,e.rate))}`:`1 ${esc(e.currency)} = ${esc(e.rate)} TWD`}</span></p><p><strong>總額：NT$ ${money(e.baseCents)}</strong></p>${e.receiptDetail?'<h3>收據明細</h3><p style="white-space:pre-wrap">'+esc(expenseReceiptText(e.receiptDetail))+'</p>':''}<h3>收據／照片</h3><div id="expensePhotoPreview" class="expense-photo-preview"><p class="hint">圖片載入中…</p></div><h3>分攤明細</h3><p class="hint">可分次記錄付款，或關聯同一付款人已記錄的還款。</p>${(g.name==='韓國遊'?receiptProductAllocations(e):allocations(e)).map(a=>expenseShareRow(g,e,a)).join('')}<div class="expense-detail-actions single-action"><button type="button" class="quiet" id="detailEdit">編輯費用</button></div></div>`,'關閉',async()=>{});loadExpensePhotos(g.id,id,$('expensePhotoPreview'));$('detailEdit').onclick=()=>editExpense(id);$('fields').querySelectorAll('[data-pay-share]').forEach(button=>{button.onclick=()=>confirmSharePayment(g,e,button.dataset.payShare)})}
 
 function briefMoney(cents){return new Intl.NumberFormat('zh-TW',{minimumFractionDigits:0,maximumFractionDigits:2}).format(cents/100)}
 
