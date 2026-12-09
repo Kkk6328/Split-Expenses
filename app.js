@@ -61,7 +61,7 @@ function balanceItems(book){
   const own=shares.find(share=>share.id===expense.payer)?.amount||0;
   items.get(expense.payer).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'代墊總額扣除自己的分攤',amount:expense.baseCents-own});
   for(const share of shares){
-   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount});
+   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount,shareCents:share.amount,currency:expense.currency,rate:expense.rate});
   }
  }
 
@@ -99,6 +99,14 @@ function balanceRows(book,totals){
  }).join('');
 }
 
+function balanceItemDescription(item){
+ if(item.shareCents===undefined)return item.description;
+ const share='個人分攤 NT$'+money(item.shareCents);
+ if(item.currency!=='KRW'||!Number.isFinite(item.rate)||item.rate<=0)return share;
+ const won=Math.round(item.shareCents/(item.rate*100));
+ return share+'（約 ₩'+won.toLocaleString('en-US')+'）';
+}
+
 function balanceDetailSection(title,items,emptyMessage='目前沒有紀錄'){
  const byDate=new Map();
  let total=0;
@@ -113,7 +121,7 @@ function balanceDetailSection(title,items,emptyMessage='目前沒有紀錄'){
  const dates=[...byDate].sort(([a],[b])=>b.localeCompare(a)).map(([date,day])=>`
   <details class="repayment-group">
    <summary><span class="repayment-label">${esc(date||'未記錄日期')}</span><small>${day.items.length} 筆 · ${signedBalance(day.total)}</small></summary>
-   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(item.description)}</small></span><strong>${signedBalance(item.amount)}</strong></div>`).join('')}
+   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small></span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
   </details>`).join('');
  return `<section class="repayment-history balance-date-section">
   <h3 class="repayment-section-title"><span class="repayment-label">${title}</span><small>${signedBalance(total)}</small></h3>
