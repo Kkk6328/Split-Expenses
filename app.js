@@ -125,21 +125,32 @@ function balanceItemDescription(item){
  return share+'（約 ₩'+won.toLocaleString('en-US')+'）';
 }
 
-function balanceExpenseDetails(book,expense){
+function balanceExpenseDetails(book,expense,memberId){
  if(!expense)return '';
+ const member=book.members.find(item=>item.id===memberId);
+ const aliases=new Set([member?.name,member?.nickname,member?.alias,member?.lineName].filter(Boolean));
+ if(aliases.has('呼'))aliases.add('謝呼');
+ const highlight=label=>'<mark><b>'+esc(label)+'</b></mark>';
  const originalAmount=expense.amount.toLocaleString('en-US');
  const originalCurrency=expense.currency==='KRW'?'₩':expense.currency+' ';
  const products=expenseReceiptText(expense.receiptDetail||'').split(/\r?\n/).flatMap(line=>{
   const [product,price,assignment]=line.split(/[｜|]/).map(part=>part.trim());
   if(!product||!price?.startsWith('₩'))return [];
-  return [product+' · '+price+(assignment?' · 歸屬 '+assignment:'')];
+  const owners=assignment?.split('、').map(owner=>owner.trim())||[];
+  const ownProduct=owners.some(owner=>aliases.has(owner));
+  const title=ownProduct?'<b>'+esc(product)+'</b>':esc(product);
+  const assignmentLabel=owners.map(owner=>aliases.has(owner)?highlight(owner):esc(owner)).join('、');
+  return [title+' · '+esc(price)+(assignmentLabel?' · 歸屬 '+assignmentLabel:'')];
  });
- const shares=products.length?[]:allocations(expense).map(share=>name(book,share.id)+' NT$'+money(share.amount));
+ const shares=products.length?[]:allocations(expense).map(share=>{
+  const label=name(book,share.id);
+  return (share.id===memberId?highlight(label):esc(label))+' NT$'+money(share.amount);
+ });
  return [
-  '付款人 '+name(book,expense.payer)+' · 原幣總額 '+originalCurrency+originalAmount,
+  esc('付款人 '+name(book,expense.payer)+' · 原幣總額 '+originalCurrency+originalAmount),
   ...products,
   ...(shares.length?['分攤 '+shares.join('、')]:[])
- ].map(line=>'<small>'+esc(line)+'</small>').join('');
+ ].map(line=>'<small>'+line+'</small>').join('');
 }
 
 function balanceSettlementControls(book,expense,memberId){
@@ -167,7 +178,7 @@ function balanceDetailSection(book,memberId,title,items,expenseById,emptyMessage
  const dates=[...byDate].sort(([a],[b])=>b.localeCompare(a)).map(([date,day])=>`
   <details class="repayment-group" data-balance-date="${esc(date)}">
    <summary><span class="repayment-label">${esc(date||'未記錄日期')}</span><small>${day.items.length} 筆 · ${signedBalance(day.total)}</small></summary>
-   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${balanceExpenseDetails(book,expenseById.get(item.expenseId))}${item.kind==='expense'?balanceSettlementControls(book,expenseById.get(item.expenseId),memberId):''}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
+   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${balanceExpenseDetails(book,expenseById.get(item.expenseId),memberId)}${item.kind==='expense'?balanceSettlementControls(book,expenseById.get(item.expenseId),memberId):''}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
   </details>`).join('');
  return `<section class="repayment-history balance-date-section">
   <h3 class="repayment-section-title"><span class="repayment-label">${title}</span><small>${signedBalance(total)}</small></h3>
