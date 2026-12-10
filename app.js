@@ -142,7 +142,18 @@ function balanceExpenseDetails(book,expense){
  ].map(line=>'<small>'+esc(line)+'</small>').join('');
 }
 
-function balanceDetailSection(book,title,items,expenseById,emptyMessage='目前沒有紀錄'){
+function balanceSettlementControls(book,expense,memberId){
+ if(!expense)return '';
+ return allocations(expense).filter(share=>share.amount>0&&share.id!==expense.payer&&
+  (memberId===expense.payer||memberId===share.id)).map(share=>{
+   const checked=recordedSharePayment(book,expense,share.id)>=share.amount;
+   const canUndo=Boolean(checkedSettlement(book,expense,share.id));
+   const label=memberId===expense.payer?name(book,share.id)+' 已結':'已結';
+   return `<label class="check balance-settled"><input type="checkbox" data-settle-expense="${esc(expense.id)}" data-settle-member="${esc(share.id)}"${checked?' checked':''}${checked&&!canUndo?' disabled':''}> ${esc(label)}</label>`;
+  }).join('');
+}
+
+function balanceDetailSection(book,memberId,title,items,expenseById,emptyMessage='目前沒有紀錄'){
  const byDate=new Map();
  let total=0;
  for(const item of items){
@@ -154,9 +165,9 @@ function balanceDetailSection(book,title,items,expenseById,emptyMessage='目前�
   total+=item.amount;
  }
  const dates=[...byDate].sort(([a],[b])=>b.localeCompare(a)).map(([date,day])=>`
-  <details class="repayment-group">
+  <details class="repayment-group" data-balance-date="${esc(date)}">
    <summary><span class="repayment-label">${esc(date||'未記錄日期')}</span><small>${day.items.length} 筆 · ${signedBalance(day.total)}</small></summary>
-   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${balanceExpenseDetails(book,expenseById.get(item.expenseId))}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
+   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${balanceExpenseDetails(book,expenseById.get(item.expenseId))}${item.kind==='expense'?balanceSettlementControls(book,expenseById.get(item.expenseId),memberId):''}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
   </details>`).join('');
  return `<section class="repayment-history balance-date-section">
   <h3 class="repayment-section-title"><span class="repayment-label">${title}</span><small>${signedBalance(total)}</small></h3>
@@ -197,7 +208,7 @@ function outstandingBalanceItems(items){
  });
 }
 
-function showBalanceDetails(memberId){
+function showBalanceDetails(memberId,view){
  const book=group();
  const member=book?.members.find(item=>item.id===memberId);
  if(!member)return;
@@ -219,7 +230,7 @@ function showBalanceDetails(memberId){
   {key:'net',title:'總額',items}
  ];
  const tabs=sections.map(({key,title},index)=>`<button type="button" role="tab" id="balance-tab-${key}" aria-controls="balance-panel-${key}" aria-selected="${index===0}" tabindex="${index===0?0:-1}">${title}</button>`).join('');
- const panels=sections.map(({key,title,items,emptyMessage},index)=>`<div role="tabpanel" id="balance-panel-${key}" aria-labelledby="balance-tab-${key}"${index===0?'':' hidden'}>${balanceDetailSection(book,title,items,expenseById,emptyMessage)}</div>`).join('');
+ const panels=sections.map(({key,title,items,emptyMessage},index)=>`<div role="tabpanel" id="balance-panel-${key}" aria-labelledby="balance-tab-${key}"${index===0?'':' hidden'}>${balanceDetailSection(book,memberId,title,items,expenseById,emptyMessage)}</div>`).join('');
  modal((member.lineName||member.name)+' · 餘額明細',
   `<div class="balance-detail-tabs" role="tablist" aria-label="餘額明細分類">${tabs}</div><div class="balance-detail-list">${panels}</div>`,
   '關閉',async()=>{});
@@ -233,6 +244,42 @@ function showBalanceDetails(memberId){
    $(button.getAttribute('aria-controls')).hidden=!selected;
   });
  };
+ const fields=$('fields');
+ const groups=[...fields.querySelectorAll('[data-balance-date]')];
+ const checks=[...fields.querySelectorAll('input[data-settle-expense]')];
+ if(view){
+  selectTab(view.tab);
+  groups.forEach(row=>row.open=view.dates.has(row.dataset.balanceDate));
+  $('modal').scrollTop=view.scrollTop;
+ }
+ checks.forEach(check=>check.onchange=async()=>{
+  const snapshot={
+   tab:buttons.findIndex(button=>button.getAttribute('aria-selected')==='true'),
+   dates:new Set(groups.filter(row=>row.open).map(row=>row.dataset.balanceDate)),
+   scrollTop:$('modal').scrollTop
+  };
+  const wasDisabled=checks.map(input=>input.disabled);
+  const submit=$('submit');
+  checks.forEach(input=>input.disabled=true);
+  submit.disabled=true;
+  try{
+   const latest=group();
+   if(latest?.id!==book.id)throw Error('帳本已切換，請重新開啟。');
+   const next=structuredClone(latest);
+   changeCheckedSettlement(next,check.dataset.settleExpense,check.dataset.settleMember,check.checked);
+   await commit(next);
+   if($('modal').open&&fields.contains(check))showBalanceDetails(memberId,snapshot);
+  }catch(error){
+   check.checked=!check.checked;
+   if(fields.contains(check)){
+    if(error.code==='line-auth')showAuthRecovery(error.message);
+    else $('formError').textContent=error.message;
+   }
+  }finally{
+   checks.forEach((input,index)=>input.disabled=wasDisabled[index]);
+   submit.disabled=false;
+  }
+ });
  buttons.forEach((button,index)=>{
   button.onclick=()=>selectTab(index);
   button.onkeydown=event=>{
@@ -1604,6 +1651,31 @@ function recordedSharePayment(book,expense,memberId,excludeId){
   if(payment.id===excludeId||payment.from!==memberId||payment.to!==expense.payer)return sum;
   return sum+paymentApplications(payment).reduce((total,part)=>total+(part.expenseId===expense.id?part.amount:0),0);
  },0);
+}
+function checkedSettlement(book,expense,memberId){
+ return book.settlements.find(payment=>payment.id.startsWith('checked-')&&
+  payment.from===memberId&&payment.to===expense.payer&&
+  paymentApplications(payment).length===1&&paymentApplications(payment)[0].expenseId===expense.id&&
+  unassignedPayment(payment)===0);
+}
+function changeCheckedSettlement(book,expenseId,memberId,checked){
+ const expense=book.expenses.find(item=>item.id===expenseId);
+ const share=expense&&allocations(expense).find(item=>item.id===memberId);
+ if(!share||memberId===expense.payer)throw Error('費用分攤已更新，請重新開啟。');
+ const existing=checkedSettlement(book,expense,memberId);
+ if(!checked){
+  if(existing)book.settlements=book.settlements.filter(payment=>payment!==existing);
+  return;
+ }
+ const amount=share.amount-recordedSharePayment(book,expense,memberId);
+ if(amount<=0)return;
+ if(availableExistingPayments(book,expense,memberId).length)
+  throw Error('已有未分配的還款，請先在花費明細關聯既有還款。');
+ const payment={id:existing?.id||'checked-'+uid(),from:memberId,to:expense.payer};
+ const total=amount+(existing?.amount||0);
+ const updated=repaymentChanges(book,payment,total,existing?.date||expense.date,[{expenseId,amount:total}]);
+ if(existing)Object.assign(existing,updated);
+ else book.settlements.push(updated);
 }
 function availableRepaymentExpenses(book,payment){
  return book.expenses.filter(expense=>expense.payer===payment.to).map(expense=>{
