@@ -79,7 +79,7 @@ function balanceItems(book){
   const own=shares.find(share=>share.id===expense.payer)?.amount||0;
   items.get(expense.payer).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'代墊總額扣除自己的分攤',amount:expense.baseCents-own});
   for(const share of shares){
-   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount,shareCents:share.amount,currency:expense.currency,rate:expense.rate,products:receiptProductsForMember(expense,book.members.find(member=>member.id===share.id))});
+   if(share.id!==expense.payer)items.get(share.id).push({kind:'expense',expenseId:expense.id,title:expense.title,date:expense.date,description:'分攤費用',amount:-share.amount,shareCents:share.amount,currency:expense.currency,rate:expense.rate});
   }
  }
 
@@ -125,7 +125,24 @@ function balanceItemDescription(item){
  return share+'（約 ₩'+won.toLocaleString('en-US')+'）';
 }
 
-function balanceDetailSection(title,items,emptyMessage='目前沒有紀錄'){
+function balanceExpenseDetails(book,expense){
+ if(!expense)return '';
+ const originalAmount=expense.amount.toLocaleString('en-US');
+ const originalCurrency=expense.currency==='KRW'?'₩':expense.currency+' ';
+ const products=(expense.receiptDetail||'').split(/\r?\n/).flatMap(line=>{
+  const [product,price,assignment]=line.split(/[｜|]/).map(part=>part.trim());
+  if(!product||!price?.startsWith('₩'))return [];
+  return [product+' · '+price+(assignment?' · 歸屬 '+assignment:'')];
+ });
+ const shares=products.length?[]:allocations(expense).map(share=>name(book,share.id)+' NT$'+money(share.amount));
+ return [
+  '付款人 '+name(book,expense.payer)+' · 原幣總額 '+originalCurrency+originalAmount,
+  ...products,
+  ...(shares.length?['分攤 '+shares.join('、')]:[])
+ ].map(line=>'<small>'+esc(line)+'</small>').join('');
+}
+
+function balanceDetailSection(book,title,items,expenseById,emptyMessage='目前沒有紀錄'){
  const byDate=new Map();
  let total=0;
  for(const item of items){
@@ -139,7 +156,7 @@ function balanceDetailSection(title,items,emptyMessage='目前沒有紀錄'){
  const dates=[...byDate].sort(([a],[b])=>b.localeCompare(a)).map(([date,day])=>`
   <details class="repayment-group">
    <summary><span class="repayment-label">${esc(date||'未記錄日期')}</span><small>${day.items.length} 筆 · ${signedBalance(day.total)}</small></summary>
-   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${(item.products||[]).map(({product,amount})=>`<small>${esc(product)}　₩${amount.toLocaleString('en-US')}</small>`).join('')}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
+   ${day.items.map(item=>`<div class="person balance-detail-row"><span class="detail">${esc(item.title)}<small>${esc(balanceItemDescription(item))}</small>${balanceExpenseDetails(book,expenseById.get(item.expenseId))}</span><strong>${item.shareCents===undefined?signedBalance(item.amount):(title==='應付'?'待付 NT$':'應付 NT$')+money(-item.amount)}</strong></div>`).join('')}
   </details>`).join('');
  return `<section class="repayment-history balance-date-section">
   <h3 class="repayment-section-title"><span class="repayment-label">${title}</span><small>${signedBalance(total)}</small></h3>
@@ -184,6 +201,7 @@ function showBalanceDetails(memberId){
  const book=group();
  const member=book?.members.find(item=>item.id===memberId);
  if(!member)return;
+ const expenseById=new Map(book.expenses.map(expense=>[expense.id,expense]));
  const items=balanceItems(book).get(memberId);
  const expenses=items.filter(item=>item.kind==='expense');
  const pending=outstandingBalanceItems(items);
@@ -201,7 +219,7 @@ function showBalanceDetails(memberId){
   {key:'net',title:'總額',items}
  ];
  const tabs=sections.map(({key,title},index)=>`<button type="button" role="tab" id="balance-tab-${key}" aria-controls="balance-panel-${key}" aria-selected="${index===0}" tabindex="${index===0?0:-1}">${title}</button>`).join('');
- const panels=sections.map(({key,title,items,emptyMessage},index)=>`<div role="tabpanel" id="balance-panel-${key}" aria-labelledby="balance-tab-${key}"${index===0?'':' hidden'}>${balanceDetailSection(title,items,emptyMessage)}</div>`).join('');
+ const panels=sections.map(({key,title,items,emptyMessage},index)=>`<div role="tabpanel" id="balance-panel-${key}" aria-labelledby="balance-tab-${key}"${index===0?'':' hidden'}>${balanceDetailSection(book,title,items,expenseById,emptyMessage)}</div>`).join('');
  modal((member.lineName||member.name)+' · 餘額明細',
   `<div class="balance-detail-tabs" role="tablist" aria-label="餘額明細分類">${tabs}</div><div class="balance-detail-list">${panels}</div>`,
   '關閉',async()=>{});
