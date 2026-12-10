@@ -129,7 +129,7 @@ function balanceExpenseDetails(book,expense){
  if(!expense)return '';
  const originalAmount=expense.amount.toLocaleString('en-US');
  const originalCurrency=expense.currency==='KRW'?'₩':expense.currency+' ';
- const products=(expense.receiptDetail||'').split(/\r?\n/).flatMap(line=>{
+ const products=expenseReceiptText(expense.receiptDetail||'').split(/\r?\n/).flatMap(line=>{
   const [product,price,assignment]=line.split(/[｜|]/).map(part=>part.trim());
   if(!product||!price?.startsWith('₩'))return [];
   return [product+' · '+price+(assignment?' · 歸屬 '+assignment:'')];
